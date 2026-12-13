@@ -23,6 +23,22 @@ Hinglish samajhta hai, gehri awaaz me bolta hai, sab kuch free hai.
 - HUD window: `python pc/jarvis_pc.py --hud`
 - Poori guide: `pc/README.md`
 
+## v2.1 me naya — Fast communication + Ultron-style voice
+
+- **Tez jawab (phone + PC):** halki Gemini request (chhota prompt,
+  maxOutputTokens 220, thinking minimum), app khulte hi connection garam
+  (keep-alive), jawab ka pehla clause aate hi bolna shuru, mic par partial
+  results + chhota silence timeout, dohraaye sawaal ka cache, aur chat me
+  `[pehla jawab 0.8s]` jaisa latency indicator.
+- **Fast mode** Settings me toggle hai (default ON). Band karne par lamba,
+  detail wala jawab milega, thoda slow.
+- **Voice presets (Settings):** Ultron-style (default, sabse gehri male
+  Hindi awaaz, pitch 0.60 / rate 0.92), Jarvis (pitch 0.72 / rate 0.98),
+  Normal. Ye exact film wali awaaz nahi hai — reference dialogue ki pitch
+  (~91 Hz) measure karke usi feel ki gehri awaaz tune ki gayi hai.
+- PC par bhi wahi: keep-alive connection, streaming bolna, latency print,
+  `config.json` me `"fast_mode"` aur `"voice_preset"` options.
+
 ## v2 me naya
 
 Phone:

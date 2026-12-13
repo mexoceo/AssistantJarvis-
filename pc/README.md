@@ -131,3 +131,25 @@ Bina psutil ke bhi basic jaankari (Windows version, disk space, cores) milegi.
 | `pc lock karo` / `sleep karo` / `restart karo` / `pc band karo` | Pehle confirmation, phir action |
 | Koi bhi sawaal | Gemini se jawab (key chahiye) |
 | `exit` | JARVIS band |
+
+## v2.1 — Fast mode + voice preset
+
+`config.json` me ye options bhi dal sakte ho:
+
+```json
+{
+  "gemini_api_key": "TUMHARI_KEY",
+  "fast_mode": true,
+  "voice_preset": "ultron"
+}
+```
+
+- `fast_mode: true` (default) — halki request, chhota tez jawab, streaming
+  clause-by-clause bolna, `[pehla jawab 0.8s]` latency print.
+- `voice_preset` — `ultron` (gehri awaaz, rate 150), `jarvis` (165),
+  `normal` (180). pyttsx3 me pitch control nahi hota, isliye PC par gehri
+  feel rate se aati hai. Exact film awaaz nahi hai, usi feel ki tuning hai.
+- Aur gehri Hindi male awaaz chahiye to optional: `pip install edge-tts`
+  karke Microsoft ki `hi-IN-MadhurNeural` voice ko pitch down
+  (`--pitch=-25Hz`) karke use kar sakte ho — internet lagega, isliye
+  default band rakha hai.

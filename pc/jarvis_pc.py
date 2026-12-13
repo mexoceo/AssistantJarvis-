@@ -8,6 +8,10 @@ Mexo JARVIS for PC (Windows first, Linux/macOS par bhi basic commands chalte hai
 - Voice mode (optional):        python jarvis_pc.py --voice
   (pip install SpeechRecognition PyAudio pyttsx3 chahiye; na ho to text mode)
 
+v2.1: Fast communication (halki request, keep-alive connection, streaming
+  clause-by-clause bolna, latency print) + Ultron-style gehri voice preset
+  (config.json me "voice_preset": "ultron"/"jarvis"/"normal",
+  "fast_mode": true/false). Exact film awaaz nahi, usi feel ki gehri awaaz.
 v2 features:
 - Memory: "yaad rakho <baat>" / "kya yaad hai" / "yaad bhool jao <...>" /
   "saari yaad mita do" — isi folder ki memory.json me local save hoti hai,
@@ -25,6 +29,7 @@ Sab free hai. Koi paid service nahi.
 """
 
 import base64
+import http.client
 import io
 import json
 import math
@@ -93,7 +98,11 @@ def speak(text: str) -> None:
     try:
         if _tts_engine is None:
             _tts_engine = pyttsx3.init()
-            _tts_engine.setProperty("rate", 165)  # thoda slow, gehri feel
+            # Ultron-style preset: gehri feel ke liye rate thoda kam,
+            # par fast communication ke liye bahut slow nahi.
+            rate = {"ultron": 150, "jarvis": 165, "normal": 180}.get(
+                voice_preset(), 150)
+            _tts_engine.setProperty("rate", rate)
             for voice in _tts_engine.getProperty("voices"):
                 name = (voice.name or "").lower()
                 if "male" in name or "david" in name or "ravi" in name:
@@ -117,6 +126,26 @@ def load_api_key() -> str:
         except Exception:
             return ""
     return ""
+
+
+def load_config() -> dict:
+    cfg = HERE / "config.json"
+    if cfg.exists():
+        try:
+            data = json.loads(cfg.read_text(encoding="utf-8"))
+            return data if isinstance(data, dict) else {}
+        except Exception:
+            return {}
+    return {}
+
+
+def fast_mode() -> bool:
+    return bool(load_config().get("fast_mode", True))
+
+
+def voice_preset() -> str:
+    preset = str(load_config().get("voice_preset", "ultron")).strip().lower()
+    return preset if preset in ("ultron", "jarvis", "normal") else "ultron"
 
 
 DEFAULT_MODEL = "gemini-3.8-flash"
@@ -148,8 +177,9 @@ def _version_of(name: str):
     return tuple(nums) or (0,)
 
 
-def pick_flash_models(models) -> list:
-    """Models list se generateContent wale flash model, naya version pehle."""
+def pick_flash_models(models, fast: bool = True) -> list:
+    """Models list se generateContent wale flash model, naya version pehle.
+    Fast mode me lite pehle (sabse tez), warna plain flash pehle."""
     out = []
     for m in models or []:
         name = str(m.get("name", ""))
@@ -167,7 +197,7 @@ def pick_flash_models(models) -> list:
 
     def rank(name: str):
         lower = name.lower()
-        variant = (2 if "lite" in lower else 0) + \
+        variant = ((-2 if fast else 2) if "lite" in lower else 0) + \
                   (1 if ("preview" in lower or "exp" in lower) else 0)
         version = _version_of(name)
         padded = version + (0,) * (4 - len(version))
@@ -182,7 +212,7 @@ def discover_flash_models(key: str) -> list:
     req = urllib.request.Request(url, headers={"x-goog-api-key": key})
     with urllib.request.urlopen(req, timeout=30) as resp:
         data = json.loads(resp.read().decode("utf-8"))
-    return pick_flash_models(data.get("models", []))
+    return pick_flash_models(data.get("models", []), fast_mode())
 
 
 # ---------------- Memory (local memory.json) ----------------
@@ -268,47 +298,197 @@ def _memory_context() -> str:
 
 
 def _gemini_body(question: str, system: str,
-                 image_b64: str = "", image_mime: str = "image/jpeg") -> bytes:
+                 image_b64: str = "", image_mime: str = "image/jpeg",
+                 fast: bool = True, with_thinking: bool = True) -> bytes:
     parts = [{"text": question}]
     if image_b64:
         parts.append({"inlineData": {"mimeType": image_mime, "data": image_b64}})
+    gen = {"maxOutputTokens": 220 if fast else 700, "temperature": 0.6}
+    if fast and with_thinking:
+        gen["thinkingConfig"] = {"thinkingBudget": 0}  # seedha jawab, soch minimum
     return json.dumps({
         "systemInstruction": {"parts": [{"text": system}]},
         "contents": [{"role": "user", "parts": parts}],
+        "generationConfig": gen,
     }).encode("utf-8")
 
 
+# --- Keep-alive connection: har sawaal par naya TLS handshake nahi ---
+_conn = None
+_conn_lock = threading.Lock()
+_answer_cache: dict = {}
+
+
+def _connection():
+    global _conn
+    if _conn is None:
+        _conn = http.client.HTTPSConnection(
+            "generativelanguage.googleapis.com", timeout=45)
+    return _conn
+
+
+def _reset_connection():
+    global _conn
+    try:
+        if _conn is not None:
+            _conn.close()
+    except Exception:
+        pass
+    _conn = None
+
+
+def _post(path: str, body: bytes, key: str):
+    """Persistent connection par POST. (status, response) — response ko
+    caller pura padhega taaki connection reuse ho. Ek baar reconnect retry."""
+    headers = {"Content-Type": "application/json", "x-goog-api-key": key,
+               "Connection": "keep-alive"}
+    with _conn_lock:
+        for attempt in (1, 2):
+            try:
+                conn = _connection()
+                conn.request("POST", path, body=body, headers=headers)
+                return conn.getresponse()
+            except Exception:
+                _reset_connection()
+                if attempt == 2:
+                    raise
+
+
+def warm_up() -> None:
+    """Start par connection garam karo, pehla sawaal slow na ho."""
+    key = load_api_key()
+    if not key:
+        return
+    def _warm():
+        try:
+            with _conn_lock:
+                conn = _connection()
+                conn.request("GET", "/v1beta/models?pageSize=1",
+                             headers={"x-goog-api-key": key,
+                                      "Connection": "keep-alive"})
+                resp = conn.getresponse()
+                resp.read()
+        except Exception:
+            _reset_connection()
+    threading.Thread(target=_warm, daemon=True).start()
+
+
+def _clause_cut(buf: str) -> int:
+    """Pehla complete sentence/clause kahan khatam hota hai (-1 = abhi nahi)."""
+    for i in range(len(buf) - 1):
+        c, nxt = buf[i], buf[i + 1]
+        if nxt not in " \n\t":
+            continue
+        if c in ".!?\u0964":
+            if c == "." and i > 0 and buf[i - 1].isdigit() and nxt.isdigit():
+                continue
+            return i + 1
+        if c in ",;:" and i >= 20:
+            return i + 1
+    if len(buf) > 110:
+        sp = buf.rfind(" ", 40, 110)
+        if sp > 40:
+            return sp
+    return -1
+
+
 def ask_gemini(question: str, image_b64: str = "",
-               image_mime: str = "image/jpeg") -> str:
+               image_mime: str = "image/jpeg", on_clause=None) -> str:
+    """on_clause mile to streaming: har clause aate hi callback (bolne ke
+    liye), aur return me pura jawab. Warna normal ek-jawab mode."""
     key = load_api_key()
     if not key:
         return ("Is sawaal ke liye Gemini key chahiye, Sir. config.example.json ko "
                 "config.json naam se copy karke usme apni free Gemini API key dalo, "
                 "ya GEMINI_API_KEY environment variable set karo. "
                 "Key free milti hai: aistudio.google.com/apikey")
-    system = ("You are JARVIS, a smart personal assistant. Reply short and clear "
-              "(2-4 lines unless asked for detail). If the user writes Hinglish, "
-              "reply in simple Hinglish. If English, reply in English. "
-              "Never invent facts; if unsure, say so plainly."
-              + _memory_context())
-    body = _gemini_body(question, system, image_b64, image_mime)
+    fast = fast_mode()
+    mem_ctx = _memory_context()
+    cache_key = None
+    if not image_b64:
+        cache_key = question.strip().lower() + "|" + str(hash(mem_ctx))
+        if cache_key in _answer_cache:
+            print("[cache, turant]")
+            return _answer_cache[cache_key]
+    system = ("You are JARVIS. Reply in 1-3 short lines, bolne layak. "
+              "Hinglish sawaal par simple Hinglish, English par English. "
+              "Detail sirf jab manga jaye. Galat andaza mat lagao." + mem_ctx)
+    start = time.time()
+    first_at = [0.0]
+
+    def _extract(data) -> str:
+        parts = (data.get("candidates", [{}])[0]
+                 .get("content", {}).get("parts", []))
+        return "".join(x.get("text", "") for x in parts)
+
+    def call_once(model: str, with_thinking: bool):
+        body = _gemini_body(question, system, image_b64, image_mime,
+                            fast, with_thinking)
+        if on_clause is not None and not image_b64:
+            resp = _post(f"/v1beta/models/{model}:streamGenerateContent?alt=sse",
+                         body, key)
+            if resp.status != 200:
+                resp.read()
+                return "", resp.status
+            full, pending = "", ""
+            while True:
+                line = resp.readline().decode("utf-8", "replace").strip()
+                if not line:
+                    if resp.isclosed():
+                        break
+                    continue
+                if not line.startswith("data:"):
+                    continue
+                payload = line[5:].strip()
+                if not payload or payload == "[DONE]":
+                    continue
+                try:
+                    delta = _extract(json.loads(payload))
+                except Exception:
+                    continue
+                if not delta:
+                    continue
+                full += delta
+                pending += delta
+                while True:
+                    cut = _clause_cut(pending)
+                    if cut < 0:
+                        break
+                    clause, pending = pending[:cut].strip(), pending[cut:]
+                    if clause:
+                        if not first_at[0]:
+                            first_at[0] = time.time() - start
+                        on_clause(clause)
+            if pending.strip():
+                if not first_at[0]:
+                    first_at[0] = time.time() - start
+                on_clause(pending.strip())
+            return full.strip(), 200
+        resp = _post(f"/v1beta/models/{model}:generateContent", body, key)
+        raw = resp.read()
+        if resp.status != 200:
+            return "", resp.status
+        return _extract(json.loads(raw.decode("utf-8"))).strip(), 200
+
     def call(model: str):
         """(text, http_code) — text mile to jawab, warna code se faisla."""
-        url = f"{API_BASE}/models/{model}:generateContent"
-        req = urllib.request.Request(url, data=body, method="POST", headers={
-            "Content-Type": "application/json",
-            "x-goog-api-key": key,
-        })
         try:
-            with urllib.request.urlopen(req, timeout=60) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
-            parts = (data.get("candidates", [{}])[0]
-                     .get("content", {}).get("parts", []))
-            return "".join(x.get("text", "") for x in parts).strip(), 200
-        except urllib.error.HTTPError as e:
-            return "", e.code
+            text, code = call_once(model, True)
+            if code == 400 and fast and not first_at[0]:
+                # Kuch model thinkingBudget 0 nahi mante: bina uske retry.
+                text, code = call_once(model, False)
+            return text, code
         except Exception:
             return "", 0
+
+    def finish(text: str) -> str:
+        secs = first_at[0] or (time.time() - start)
+        print(f"[pehla jawab {secs:.1f}s]")
+        if cache_key and text:
+            if len(_answer_cache) >= 20:
+                _answer_cache.pop(next(iter(_answer_cache)))
+            _answer_cache[cache_key] = text
+        return text
 
     def friendly(code: int) -> str:
         if code in (400, 403):
@@ -327,7 +507,7 @@ def ask_gemini(question: str, image_b64: str = "",
     text, code = call(first)
     if text:
         _save_model(first)
-        return text
+        return finish(text)
     if code != 404:
         if code == 200:
             return "Gemini se khaali jawab aaya, Sir. Dobara poochho."
@@ -344,7 +524,7 @@ def ask_gemini(question: str, image_b64: str = "",
         text, code = call(model)
         if text:
             _save_model(model)
-            return text
+            return finish(text)
         if code != 404:
             if code == 200:
                 return "Gemini se khaali jawab aaya, Sir. Dobara poochho."
@@ -747,8 +927,14 @@ def handle(cmd: str, confirm) -> bool:
                   "Naam check karke dobara bolo.")
             return True
 
-    # General sawaal -> Gemini
-    speak(ask_gemini(raw))
+    # General sawaal -> Gemini (streaming: clause aate hi bolo)
+    spoken = []
+    def _clause(text):
+        spoken.append(text)
+        speak(text)
+    answer = ask_gemini(raw, on_clause=_clause)
+    if not spoken:
+        speak(answer)
     return True
 
 
@@ -761,6 +947,7 @@ def text_confirm(question: str) -> bool:
 
 
 def run_text_mode() -> None:
+    warm_up()
     speak("JARVIS ready hai, Sir. Command likho, band karne ke liye 'exit' likho.")
     while True:
         try:

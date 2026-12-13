@@ -37,6 +37,7 @@ import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
@@ -51,8 +52,10 @@ import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.Date;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -80,6 +83,8 @@ public class MainActivity extends Activity {
     private int pendingUtterances = 0;
     private volatile HudRingView.State hudState = HudRingView.State.IDLE;
     private int utteranceSeq = 0;
+    // Dohraaye sawaal ka chhota cache (sawaal+memory context = key).
+    private final Map<String, String> answerCache = new LinkedHashMap<>();
 
     private static final int BG = Color.parseColor("#050B14");
     private static final int CARD = Color.parseColor("#0B1B2E");
@@ -95,6 +100,7 @@ public class MainActivity extends Activity {
         ReminderReceiver.ensureChannel(this);
         buildUi();
         initTts();
+        if (store.hasApiKey()) GeminiClient.warmUp(store.getApiKey());
         requestNeededPermissions();
         addLog("JARVIS", "Ready, Sir. Mic dabao ya neeche likho. "
                 + (store.hasApiKey()
@@ -298,16 +304,44 @@ public class MainActivity extends Activity {
         keyInput.setSingleLine(true);
         box.addView(keyInput);
 
+        CheckBox fastBox = new CheckBox(this);
+        fastBox.setText("Fast mode (tez jawab, chhota reply)");
+        fastBox.setChecked(GeminiClient.isFastMode(this));
+        box.addView(fastBox);
+
+        TextView voiceLabel = new TextView(this);
+        voiceLabel.setText("Voice: " + voicePresetLabel() + "  (neeche se badlo)");
+        voiceLabel.setTextSize(14);
+        voiceLabel.setPadding(0, dp(10), 0, dp(4));
+        box.addView(voiceLabel);
+        LinearLayout voiceRow = new LinearLayout(this);
+        voiceRow.setOrientation(LinearLayout.HORIZONTAL);
+        for (String[] preset : new String[][]{
+                {"ultron", "Ultron"}, {"jarvis", "Jarvis"}, {"normal", "Normal"}}) {
+            Button b = smallButton(preset[1]);
+            b.setOnClickListener(v -> {
+                setVoicePreset(preset[0]);
+                voiceLabel.setText("Voice: " + voicePresetLabel() + "  (neeche se badlo)");
+                speak("Theek hai, Sir. Ab meri awaaz aisi sunegi.");
+            });
+            voiceRow.addView(b);
+        }
+        box.addView(voiceRow);
+
         AlertDialog.Builder builder = new AlertDialog.Builder(this)
                 .setTitle("Settings")
                 .setView(box)
-                .setPositiveButton("Save key", (d, w) -> {
+                .setPositiveButton("Save", (d, w) -> {
+                    GeminiClient.setFastMode(this, fastBox.isChecked());
                     String key = keyInput.getText().toString().trim();
                     if (key.isEmpty()) {
-                        Toast.makeText(this, "Key khaali hai", Toast.LENGTH_SHORT).show();
+                        Toast.makeText(this, store.hasApiKey()
+                                ? "Settings save ho gayi"
+                                : "Key khaali hai", Toast.LENGTH_SHORT).show();
                         return;
                     }
                     store.saveApiKey(key);
+                    GeminiClient.warmUp(key);
                     setHudState(HudRingView.State.IDLE);
                     reply("Key save ho gayi, Sir. Ab koi bhi sawaal poochho.");
                 })
@@ -353,6 +387,47 @@ public class MainActivity extends Activity {
 
     // ---------------- Voice in / out ----------------
 
+    // Voice presets. Default Ultron-style: gehri male Hindi awaaz
+    // (reference dialogue ki pitch ~91 Hz measure hui thi — exact film
+    // awaaz nahi, usi feel ki gehri awaaz; rate tez rakha hai taaki
+    // fast communication slow na pade).
+    private String voicePreset() {
+        return getSharedPreferences("jarvis_prefs", MODE_PRIVATE)
+                .getString("voice_preset", "ultron");
+    }
+
+    private String voicePresetLabel() {
+        switch (voicePreset()) {
+            case "jarvis": return "Jarvis (gehri, tez)";
+            case "normal": return "Normal";
+            default: return "Ultron-style (sabse gehri)";
+        }
+    }
+
+    private void setVoicePreset(String preset) {
+        getSharedPreferences("jarvis_prefs", MODE_PRIVATE)
+                .edit().putString("voice_preset", preset).apply();
+        applyVoicePreset();
+    }
+
+    private void applyVoicePreset() {
+        if (tts == null) return;
+        switch (voicePreset()) {
+            case "jarvis":
+                tts.setPitch(0.72f);
+                tts.setSpeechRate(0.98f);
+                break;
+            case "normal":
+                tts.setPitch(1.0f);
+                tts.setSpeechRate(1.0f);
+                break;
+            default: // ultron
+                tts.setPitch(0.60f);
+                tts.setSpeechRate(0.92f);
+                break;
+        }
+    }
+
     private void initTts() {
         tts = new TextToSpeech(this, status -> {
             if (status == TextToSpeech.SUCCESS) {
@@ -361,9 +436,7 @@ public class MainActivity extends Activity {
                 if (r == TextToSpeech.LANG_MISSING_DATA || r == TextToSpeech.LANG_NOT_SUPPORTED) {
                     tts.setLanguage(new Locale("en", "IN"));
                 }
-                // Deep JARVIS-style voice.
-                tts.setPitch(0.65f);
-                tts.setSpeechRate(0.92f);
+                applyVoicePreset();
                 try {
                     if (tts.getVoices() != null) {
                         for (Voice v : tts.getVoices()) {
@@ -374,6 +447,12 @@ public class MainActivity extends Activity {
                             }
                         }
                     }
+                } catch (Exception ignored) { }
+                // Engine garam karo: pehli awaaz me der na lage (silent).
+                try {
+                    Bundle silent = new Bundle();
+                    silent.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 0f);
+                    tts.speak(" ", TextToSpeech.QUEUE_FLUSH, silent, "jarvis-warmup");
                 } catch (Exception ignored) { }
                 tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
                     @Override public void onStart(String id) {
@@ -473,7 +552,16 @@ public class MainActivity extends Activity {
                     reply("Kuch suna nahi, Sir.");
                 }
             }
-            @Override public void onPartialResults(Bundle p) { }
+            @Override public void onPartialResults(Bundle p) {
+                ArrayList<String> list = p.getStringArrayList(
+                        SpeechRecognizer.RESULTS_RECOGNITION);
+                if (list != null && !list.isEmpty()) {
+                    String partial = list.get(0);
+                    runOnUiThread(() -> statusView.setText(
+                            partial.length() > 40
+                                    ? partial.substring(0, 40) + "..." : partial));
+                }
+            }
             @Override public void onEvent(int t, Bundle p) { }
         });
         Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
@@ -481,7 +569,12 @@ public class MainActivity extends Activity {
                 RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
         intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "hi-IN");
         intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "hi-IN");
-        intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3);
+        intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1);
+        intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
+        // Bolna band hote hi turant process karo (lamba intezaar nahi).
+        intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 700);
+        intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 500);
+        intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 0);
         recognizer.startListening(intent);
     }
 
@@ -1366,11 +1459,25 @@ public class MainActivity extends Activity {
                     + "alarm jaise kaam bina key ke chalenge.");
             return;
         }
+        final String memCtx = memory.contextForPrompt();
+        final String cacheKey = question.trim().toLowerCase(Locale.ROOT)
+                + "|" + memCtx.hashCode();
+        String cached = answerCache.get(cacheKey);
+        if (cached != null) {
+            addLog("JARVIS", cached + "  [cache, turant]");
+            speak(cached);
+            return;
+        }
         setHudState(HudRingView.State.THINKING);
+        final long startMs = System.currentTimeMillis();
+        final long[] firstMs = {0};
         final boolean[] firstSentence = {true};
-        GeminiClient.askStreaming(this, key, question, memory.contextForPrompt(),
+        GeminiClient.askStreaming(this, key, question, memCtx,
                 new GeminiClient.StreamCallback() {
                     @Override public void onSentence(String sentence) {
+                        if (firstMs[0] == 0) {
+                            firstMs[0] = System.currentTimeMillis() - startMs;
+                        }
                         runOnUiThread(() -> {
                             if (firstSentence[0]) {
                                 addLog("JARVIS", sentence);
@@ -1384,11 +1491,26 @@ public class MainActivity extends Activity {
                     }
                     @Override public void onDone(String fullText) {
                         runOnUiThread(() -> {
+                            if (fullText != null && !fullText.trim().isEmpty()) {
+                                if (answerCache.size() >= 20) {
+                                    answerCache.remove(
+                                            answerCache.keySet().iterator().next());
+                                }
+                                answerCache.put(cacheKey, fullText.trim());
+                            }
+                            double secs = (firstMs[0] > 0 ? firstMs[0]
+                                    : System.currentTimeMillis() - startMs) / 1000.0;
+                            String latency = String.format(Locale.ROOT,
+                                    "  [pehla jawab %.1fs]", secs);
                             if (firstSentence[0] && fullText != null
                                     && !fullText.trim().isEmpty()) {
-                                reply(fullText.trim());
-                            } else if (!ttsReady || pendingUtterances == 0) {
-                                setHudState(HudRingView.State.IDLE);
+                                addLog("JARVIS", fullText.trim() + latency);
+                                speak(fullText.trim());
+                            } else {
+                                appendToLastLog(latency);
+                                if (!ttsReady || pendingUtterances == 0) {
+                                    setHudState(HudRingView.State.IDLE);
+                                }
                             }
                             // Warna Speaking state utterance listener band karega.
                         });

@@ -1,1 +1,5 @@
-{"gemini_api_key":"YAHAN_APNI_FREE_GEMINI_KEY_DALO"}
+{
+  "gemini_api_key": "YAHAN_APNI_FREE_GEMINI_KEY_DALO",
+  "fast_mode": true,
+  "voice_preset": "ultron"
+}

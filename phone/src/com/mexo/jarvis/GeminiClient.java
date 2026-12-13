@@ -47,6 +47,49 @@ public class GeminiClient {
     private static final String DEFAULT_MODEL = "gemini-3.8-flash";
     private static final String PREFS = "jarvis_prefs";
     private static final String PREF_MODEL = "gemini_model";
+    private static final String PREF_FAST = "fast_mode";
+
+    static {
+        // Keep TLS connections alive between requests (first word jaldi).
+        System.setProperty("http.keepAlive", "true");
+        System.setProperty("http.maxConnections", "5");
+    }
+
+    /** Fast mode (default ON): halki request, chhota jawab, tez model. */
+    public static boolean isFastMode(Context ctx) {
+        return ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .getBoolean(PREF_FAST, true);
+    }
+
+    public static void setFastMode(Context ctx, boolean fast) {
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .edit().putBoolean(PREF_FAST, fast).apply();
+    }
+
+    /** App khulte hi Gemini host se connection garam karo, taaki pehle
+     *  sawaal par DNS+TLS ka time na lage. Chhoti si models-list call hai,
+     *  jawab ignore hota hai, connection pool me reuse hota hai. */
+    public static void warmUp(final String apiKey) {
+        if (apiKey == null || apiKey.isEmpty()) return;
+        new Thread(() -> {
+            try {
+                URL url = new URL(BASE + "/models?pageSize=1");
+                HttpURLConnection conn = open(url);
+                conn.setRequestMethod("GET");
+                conn.setConnectTimeout(10000);
+                conn.setReadTimeout(10000);
+                conn.setRequestProperty("x-goog-api-key", apiKey);
+                int code = conn.getResponseCode();
+                readBody(conn, code); // pura padho -> connection reuse hoga
+            } catch (Exception ignored) { }
+        }).start();
+    }
+
+    private static HttpURLConnection open(URL url) throws Exception {
+        HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+        conn.setRequestProperty("Connection", "keep-alive");
+        return conn;
+    }
     private static final String BASE = "https://generativelanguage.googleapis.com/v1beta";
 
     /** HTTP error with a user-friendly Hinglish message (never raw JSON). */
@@ -67,8 +110,9 @@ public class GeminiClient {
     public static void ask(final Context ctx, final String apiKey,
                            final String question, final String memoryContext,
                            final Callback cb) {
+        final boolean fast = isFastMode(ctx);
         runWithSelfHeal(ctx, apiKey,
-                model -> callModel(apiKey, model, textParts(question), memoryContext),
+                model -> callModel(apiKey, model, textParts(question), memoryContext, fast),
                 cb);
     }
 
@@ -84,7 +128,7 @@ public class GeminiClient {
             inline.put("data", base64Image);
             parts.put(new JSONObject().put("inline_data", inline));
             parts.put(new JSONObject().put("text", prompt));
-            return callModel(apiKey, model, parts, "");
+            return callModel(apiKey, model, parts, "", isFastMode(ctx));
         }, cb);
     }
 
@@ -105,6 +149,7 @@ public class GeminiClient {
             boolean[] sentAny = {false};
             String fatalError = null;
 
+            final boolean fast = isFastMode(ctx);
             List<String> order = new ArrayList<>();
             order.add(first);
             for (int attempt = 0; attempt < order.size(); attempt++) {
@@ -113,7 +158,7 @@ public class GeminiClient {
                 tried.add(model);
                 try {
                     String answer = callModelStreaming(apiKey, model, question,
-                            memoryContext, sentence -> {
+                            memoryContext, fast, sentence -> {
                                 sentAny[0] = true;
                                 full.append(sentence).append(' ');
                                 cb.onSentence(sentence);
@@ -129,7 +174,7 @@ public class GeminiClient {
                     if (e.code == 404 && !sentAny[0] && order.size() == 1) {
                         // Model retired: discover live ones and retry streaming.
                         try {
-                            order.addAll(discoverFlashModels(apiKey));
+                            order.addAll(discoverFlashModels(apiKey, fast));
                             continue;
                         } catch (Exception ignored) {
                             break;
@@ -224,7 +269,7 @@ public class GeminiClient {
 
             List<String> candidates;
             try {
-                candidates = discoverFlashModels(apiKey);
+                candidates = discoverFlashModels(apiKey, isFastMode(ctx));
             } catch (GeminiException e) {
                 cb.onError(e.getMessage());
                 return;
@@ -267,22 +312,30 @@ public class GeminiClient {
     /** GET the live models list and return flash models that support
      *  generateContent, best (newest version) first. */
     static List<String> discoverFlashModels(String apiKey) throws Exception {
+        return discoverFlashModels(apiKey, true);
+    }
+
+    static List<String> discoverFlashModels(String apiKey, boolean fast) throws Exception {
         URL url = new URL(BASE + "/models?key="
                 + URLEncoder.encode(apiKey, "UTF-8") + "&pageSize=100");
-        HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+        HttpURLConnection conn = open(url);
         conn.setRequestMethod("GET");
-        conn.setConnectTimeout(20000);
-        conn.setReadTimeout(30000);
+        conn.setConnectTimeout(10000);
+        conn.setReadTimeout(20000);
         conn.setRequestProperty("x-goog-api-key", apiKey);
         int code = conn.getResponseCode();
         String body = readBody(conn, code);
         if (code < 200 || code >= 300) throw httpError(code);
         JSONObject root = new JSONObject(body);
-        return pickFlashModels(root.optJSONArray("models"));
+        return pickFlashModels(root.optJSONArray("models"), fast);
     }
 
     /** Pure parsing/selection logic (unit-testable without network). */
     static List<String> pickFlashModels(JSONArray models) {
+        return pickFlashModels(models, true);
+    }
+
+    static List<String> pickFlashModels(JSONArray models, boolean fast) {
         List<String> out = new ArrayList<>();
         if (models == null) return out;
         for (int i = 0; i < models.length(); i++) {
@@ -308,19 +361,20 @@ public class GeminiClient {
             }
             if (canGenerate && !out.contains(name)) out.add(name);
         }
-        // Newest version first; plain flash before lite/preview variants.
+        // Newest version first. Fast mode me lite pehle (sabse tez),
+        // warna plain flash pehle (quality pehle).
         out.sort((a, b) -> {
             int byVersion = compareVersion(versionOf(b), versionOf(a));
             if (byVersion != 0) return byVersion;
-            return Integer.compare(variantRank(a), variantRank(b));
+            return Integer.compare(variantRank(a, fast), variantRank(b, fast));
         });
         return out;
     }
 
-    private static int variantRank(String name) {
+    private static int variantRank(String name, boolean fast) {
         String n = name.toLowerCase();
         int rank = 0;
-        if (n.contains("lite")) rank += 2;
+        if (n.contains("lite")) rank += fast ? -2 : 2;
         if (n.contains("preview") || n.contains("exp")) rank += 1;
         return rank;
     }
@@ -406,13 +460,13 @@ public class GeminiClient {
         return new JSONArray().put(new JSONObject().put("text", text));
     }
 
-    private static JSONObject buildBody(JSONArray parts, String memoryContext)
+    private static JSONObject buildBody(JSONArray parts, String memoryContext,
+                                        boolean fast, boolean withThinking)
             throws Exception {
-        String system = "You are JARVIS, a smart personal assistant. "
-                + "Reply short and clear (2-4 lines unless asked for detail). "
-                + "If the user writes Hinglish (Hindi in Roman script), reply in simple Hinglish. "
-                + "If the user writes English, reply in English. "
-                + "Never invent facts; if unsure, say so plainly.";
+        // Chhota prompt = tez pehla shabd.
+        String system = "You are JARVIS. Reply in 1-3 short lines, bolne layak. "
+                + "Hinglish sawaal par simple Hinglish, English par English. "
+                + "Detail sirf jab manga jaye. Galat andaza mat lagao.";
         if (memoryContext != null && !memoryContext.trim().isEmpty()) {
             system += "\n\n" + memoryContext.trim();
         }
@@ -424,6 +478,14 @@ public class GeminiClient {
         content.put("role", "user");
         content.put("parts", parts);
         body.put("contents", new JSONArray().put(content));
+        JSONObject gen = new JSONObject();
+        gen.put("maxOutputTokens", fast ? 220 : 700);
+        gen.put("temperature", 0.6);
+        if (fast && withThinking) {
+            // Sochne ka time minimum: seedha jawab.
+            gen.put("thinkingConfig", new JSONObject().put("thinkingBudget", 0));
+        }
+        body.put("generationConfig", gen);
         return body;
     }
 
@@ -445,18 +507,32 @@ public class GeminiClient {
     }
 
     private static String callModel(String apiKey, String model, JSONArray parts,
-                                    String memoryContext) throws Exception {
+                                    String memoryContext, boolean fast) throws Exception {
+        try {
+            return callModelOnce(apiKey, model, parts, memoryContext, fast, true);
+        } catch (GeminiException e) {
+            // Kuch model thinkingBudget 0 nahi mante (400): bina uske retry.
+            if (e.code == 400 && fast) {
+                return callModelOnce(apiKey, model, parts, memoryContext, fast, false);
+            }
+            throw e;
+        }
+    }
+
+    private static String callModelOnce(String apiKey, String model, JSONArray parts,
+                                        String memoryContext, boolean fast,
+                                        boolean withThinking) throws Exception {
         URL url = new URL(BASE + "/models/" + model + ":generateContent");
-        HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+        HttpURLConnection conn = open(url);
         conn.setRequestMethod("POST");
-        conn.setConnectTimeout(20000);
-        conn.setReadTimeout(60000);
+        conn.setConnectTimeout(10000);
+        conn.setReadTimeout(45000);
         conn.setDoOutput(true);
         conn.setRequestProperty("Content-Type", "application/json");
         conn.setRequestProperty("x-goog-api-key", apiKey);
 
         try (OutputStream os = conn.getOutputStream()) {
-            os.write(buildBody(parts, memoryContext).toString()
+            os.write(buildBody(parts, memoryContext, fast, withThinking).toString()
                     .getBytes(StandardCharsets.UTF_8));
         }
 
@@ -474,20 +550,36 @@ public class GeminiClient {
      *  arrives and returns the full text. Throws GeminiException(404) before
      *  emitting anything if the model is retired. */
     private static String callModelStreaming(String apiKey, String model, String question,
-                                             String memoryContext, SentenceSink sink)
+                                             String memoryContext, boolean fast,
+                                             SentenceSink sink)
+            throws Exception {
+        try {
+            return callStreamingOnce(apiKey, model, question, memoryContext, fast, true, sink);
+        } catch (GeminiException e) {
+            if (e.code == 400 && fast) {
+                return callStreamingOnce(apiKey, model, question, memoryContext,
+                        fast, false, sink);
+            }
+            throw e;
+        }
+    }
+
+    private static String callStreamingOnce(String apiKey, String model, String question,
+                                            String memoryContext, boolean fast,
+                                            boolean withThinking, SentenceSink sink)
             throws Exception {
         URL url = new URL(BASE + "/models/" + model + ":streamGenerateContent?alt=sse");
-        HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+        HttpURLConnection conn = open(url);
         conn.setRequestMethod("POST");
-        conn.setConnectTimeout(20000);
-        conn.setReadTimeout(60000);
+        conn.setConnectTimeout(10000);
+        conn.setReadTimeout(45000);
         conn.setDoOutput(true);
         conn.setRequestProperty("Content-Type", "application/json");
         conn.setRequestProperty("x-goog-api-key", apiKey);
 
         try (OutputStream os = conn.getOutputStream()) {
-            os.write(buildBody(textParts(question), memoryContext).toString()
-                    .getBytes(StandardCharsets.UTF_8));
+            os.write(buildBody(textParts(question), memoryContext, fast, withThinking)
+                    .toString().getBytes(StandardCharsets.UTF_8));
         }
 
         int code = conn.getResponseCode();
@@ -538,15 +630,25 @@ public class GeminiClient {
     private static int sentenceCut(StringBuilder buf) {
         for (int i = 0; i < buf.length() - 1; i++) {
             char c = buf.charAt(i);
+            char next = buf.charAt(i + 1);
+            boolean spaceAfter = next == ' ' || next == '\n' || next == '\t';
+            if (!spaceAfter) continue;
             if (c == '.' || c == '!' || c == '?' || c == '\u0964') {
-                char next = buf.charAt(i + 1);
                 boolean decimal = c == '.' && i > 0
                         && Character.isDigit(buf.charAt(i - 1))
                         && Character.isDigit(next);
-                if (!decimal && (next == ' ' || next == '\n' || next == '\t')) {
-                    return i + 1;
-                }
+                if (!decimal) return i + 1;
             }
+            // Fast talk: pehla bada clause (comma/semicolon) aate hi bolo,
+            // poore sentence ka intezaar mat karo.
+            if ((c == ',' || c == ';' || c == ':') && i >= 20) {
+                return i + 1;
+            }
+        }
+        // Bahut lamba bina-ruke jawab: 110 chars par shabd tod ke bolo.
+        if (buf.length() > 110) {
+            int sp = buf.lastIndexOf(" ", 110);
+            if (sp > 40) return sp;
         }
         return -1;
     }
