@@ -10,3 +10,5 @@ phone/build/
 *.apk
 __pycache__/
 *.pyc
+pc/memory.json
+memory.json

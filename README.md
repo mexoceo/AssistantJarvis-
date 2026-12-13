@@ -20,7 +20,30 @@ Hinglish samajhta hai, gehri awaaz me bolta hai, sab kuch free hai.
 
 - `pc/` folder me `jarvis_pc.py` hai. Chalao: `python jarvis_pc.py`
 - Voice mode: `pip install -r pc/requirements.txt` phir `python pc/jarvis_pc.py --voice`
+- HUD window: `python pc/jarvis_pc.py --hud`
 - Poori guide: `pc/README.md`
+
+## v2 me naya
+
+Phone:
+- **HUD look** — beech me ghumti arc-reactor ring, sunte/sochte/bolte time
+  alag animation, status English me (Ready/Listening/Thinking/Speaking).
+- **Memory** — `yaad rakho mera college Bansal hai`, `kya yaad hai`,
+  `bhool jao ...`, `saari yaad mita do`. Yaadein phone me hi rehti hain,
+  Gemini sawaal ke saath context jaati hain.
+- **Aankhein** — `photo lo` ya `gallery se photo` bolo, JARVIS photo dekh ke
+  batayega ye kya hai (Gemini vision, wahi free key).
+- **Tez baat** — jawab sentence-sentence turant bolna shuru, mic dabate hi
+  bolna band (barge-in).
+- **Reminder** — `kal subah 7 baje yaad dilana dawai leni hai`,
+  `30 minute baad yaad dilana` — time par notification aayega.
+
+PC:
+- Memory (wahi commands, `memory.json` me save), `screen dekho`
+  (screenshot Gemini vision ko jata hai — password/OTP wali screen par mat
+  chalao; `pip install pillow` chahiye), `clipboard padho`,
+  `system info` (CPU/RAM/battery, `pip install psutil` se pura),
+  aur `--hud` animated ring window.
 
 ## Sach wali limits (v1)
 

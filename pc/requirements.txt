@@ -1,6 +1,16 @@
-# JARVIS PC - sirf voice mode ke liye chahiye.
-# Text mode bina kuch install kiye chalta hai (sirf Python).
-# Install:  pip install -r requirements.txt
+# JARVIS PC - sab optional hai.
+# Text mode aur HUD mode bina kuch install kiye chalte hain (sirf Python).
+# Jo feature chahiye, sirf wahi install karo, ya sab ek saath:
+#   pip install -r requirements.txt
+
+# Voice mode (--voice) ke liye:
 SpeechRecognition>=3.10
 PyAudio>=0.2.14
 pyttsx3>=2.90
+
+# Screen vision ("screen dekho") ke liye:
+Pillow>=10.0
+
+# Puri system info (live CPU/RAM/battery) ke liye:
+# Na ho to "system info" basic jaankari dega.
+psutil>=5.9

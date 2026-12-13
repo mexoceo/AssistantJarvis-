@@ -32,6 +32,18 @@ public class GeminiClient {
         void onError(String message);
     }
 
+    /** Streaming: onSentence fires as soon as a sentence completes,
+     *  so TTS can start before the full answer arrives. */
+    public interface StreamCallback {
+        void onSentence(String sentence);
+        void onDone(String fullText);
+        void onError(String message);
+    }
+
+    private interface ModelCall {
+        String call(String model) throws Exception;
+    }
+
     private static final String DEFAULT_MODEL = "gemini-3.8-flash";
     private static final String PREFS = "jarvis_prefs";
     private static final String PREF_MODEL = "gemini_model";
@@ -48,6 +60,146 @@ public class GeminiClient {
 
     public static void ask(final Context ctx, final String apiKey,
                            final String question, final Callback cb) {
+        ask(ctx, apiKey, question, "", cb);
+    }
+
+    /** @param memoryContext extra system-prompt block (user ki yaadein), may be "". */
+    public static void ask(final Context ctx, final String apiKey,
+                           final String question, final String memoryContext,
+                           final Callback cb) {
+        runWithSelfHeal(ctx, apiKey,
+                model -> callModel(apiKey, model, textParts(question), memoryContext),
+                cb);
+    }
+
+    /** Vision: photo (base64 JPEG/PNG) + prompt. Same cached/discovered
+     *  flash model and 404 self-heal as ask(). */
+    public static void askVision(final Context ctx, final String apiKey,
+                                 final String base64Image, final String mimeType,
+                                 final String prompt, final Callback cb) {
+        runWithSelfHeal(ctx, apiKey, model -> {
+            JSONArray parts = new JSONArray();
+            JSONObject inline = new JSONObject();
+            inline.put("mime_type", mimeType);
+            inline.put("data", base64Image);
+            parts.put(new JSONObject().put("inline_data", inline));
+            parts.put(new JSONObject().put("text", prompt));
+            return callModel(apiKey, model, parts, "");
+        }, cb);
+    }
+
+    /** Fast talk: streamGenerateContent (SSE). Sentences are delivered via
+     *  onSentence the moment they complete. If streaming fails before any
+     *  sentence arrives, falls back to a normal ask() and delivers its
+     *  answer sentence by sentence, so the caller can queue TTS either way. */
+    public static void askStreaming(final Context ctx, final String apiKey,
+                                    final String question, final String memoryContext,
+                                    final StreamCallback cb) {
+        new Thread(() -> {
+            SharedPreferences prefs =
+                    ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+            String cached = prefs.getString(PREF_MODEL, null);
+            String first = (cached != null && !cached.isEmpty()) ? cached : DEFAULT_MODEL;
+            List<String> tried = new ArrayList<>();
+            StringBuilder full = new StringBuilder();
+            boolean[] sentAny = {false};
+            String fatalError = null;
+
+            List<String> order = new ArrayList<>();
+            order.add(first);
+            for (int attempt = 0; attempt < order.size(); attempt++) {
+                String model = order.get(attempt);
+                if (tried.contains(model)) continue;
+                tried.add(model);
+                try {
+                    String answer = callModelStreaming(apiKey, model, question,
+                            memoryContext, sentence -> {
+                                sentAny[0] = true;
+                                full.append(sentence).append(' ');
+                                cb.onSentence(sentence);
+                            });
+                    if (answer != null && !answer.trim().isEmpty()) {
+                        prefs.edit().putString(PREF_MODEL, model).apply();
+                        cb.onDone(answer.trim());
+                        return;
+                    }
+                    throw new GeminiException(0,
+                            "Gemini se khaali jawab aaya, Sir. Dobara poochho.");
+                } catch (GeminiException e) {
+                    if (e.code == 404 && !sentAny[0] && order.size() == 1) {
+                        // Model retired: discover live ones and retry streaming.
+                        try {
+                            order.addAll(discoverFlashModels(apiKey));
+                            continue;
+                        } catch (Exception ignored) {
+                            break;
+                        }
+                    }
+                    // Bad key / quota: a normal ask would fail the same way.
+                    if (e.code == 400 || e.code == 403 || e.code == 429) {
+                        fatalError = e.getMessage();
+                    }
+                    break;
+                } catch (Exception e) {
+                    break;
+                }
+            }
+
+            if (fatalError != null && !sentAny[0]) {
+                cb.onError(fatalError);
+                return;
+            }
+            if (sentAny[0]) {
+                // Partial answer already spoken; do not repeat it via fallback.
+                cb.onDone(full.toString().trim());
+                return;
+            }
+            // Streaming did not work: normal ask, then sentence-by-sentence.
+            ask(ctx, apiKey, question, memoryContext, new Callback() {
+                @Override public void onResult(String text) {
+                    for (String sentence : splitSentences(text)) {
+                        cb.onSentence(sentence);
+                    }
+                    cb.onDone(text);
+                }
+                @Override public void onError(String message) {
+                    cb.onError(message);
+                }
+            });
+        }).start();
+    }
+
+    /** Splits text into sentences on . ! ? and Hindi danda, keeping punctuation. */
+    static List<String> splitSentences(String text) {
+        List<String> out = new ArrayList<>();
+        if (text == null) return out;
+        StringBuilder cur = new StringBuilder();
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            cur.append(c);
+            if (c == '.' || c == '!' || c == '?' || c == '\u0964') {
+                char next = i + 1 < text.length() ? text.charAt(i + 1) : ' ';
+                // Avoid splitting decimals like 3.5
+                boolean decimal = c == '.' && i > 0
+                        && Character.isDigit(text.charAt(i - 1))
+                        && Character.isDigit(next);
+                if (!decimal && (next == ' ' || next == '\n' || i + 1 >= text.length())) {
+                    String s = cur.toString().trim();
+                    if (!s.isEmpty()) out.add(s);
+                    cur.setLength(0);
+                }
+            }
+        }
+        String rest = cur.toString().trim();
+        if (!rest.isEmpty()) out.add(rest);
+        return out;
+    }
+
+    /** Runs a model call with the cached/default model first; on 404
+     *  (model retired) discovers live flash models and retries, caching
+     *  whichever model works. Shared by ask() and askVision(). */
+    private static void runWithSelfHeal(final Context ctx, final String apiKey,
+                                        final ModelCall call, final Callback cb) {
         new Thread(() -> {
             SharedPreferences prefs =
                     ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
@@ -56,7 +208,7 @@ public class GeminiClient {
             String first = (cached != null && !cached.isEmpty()) ? cached : DEFAULT_MODEL;
 
             try {
-                String answer = tryModel(apiKey, first, question, tried);
+                String answer = tryCall(call, first, tried);
                 prefs.edit().putString(PREF_MODEL, first).apply();
                 cb.onResult(answer);
                 return;
@@ -65,7 +217,6 @@ public class GeminiClient {
                     cb.onError(e.getMessage());
                     return;
                 }
-                // Model retired/unavailable: discover a live one and retry.
             } catch (Exception e) {
                 cb.onError(friendlyNetworkError(e));
                 return;
@@ -84,7 +235,7 @@ public class GeminiClient {
             for (String model : candidates) {
                 if (tried.contains(model)) continue;
                 try {
-                    String answer = tryModel(apiKey, model, question, tried);
+                    String answer = tryCall(call, model, tried);
                     prefs.edit().putString(PREF_MODEL, model).apply();
                     cb.onResult(answer);
                     return;
@@ -93,7 +244,6 @@ public class GeminiClient {
                         cb.onError(e.getMessage());
                         return;
                     }
-                    // This one is retired too; try the next candidate.
                 } catch (Exception e) {
                     cb.onError(friendlyNetworkError(e));
                     return;
@@ -104,10 +254,10 @@ public class GeminiClient {
         }).start();
     }
 
-    private static String tryModel(String apiKey, String model, String question,
-                                   List<String> tried) throws Exception {
+    private static String tryCall(ModelCall call, String model,
+                                  List<String> tried) throws Exception {
         tried.add(model);
-        String answer = callModel(apiKey, model, question);
+        String answer = call.call(model);
         if (answer == null || answer.trim().isEmpty()) {
             throw new GeminiException(0, "Gemini se khaali jawab aaya, Sir. Dobara poochho.");
         }
@@ -252,41 +402,32 @@ public class GeminiClient {
         return sb.toString();
     }
 
-    private static String callModel(String apiKey, String model, String question)
-            throws Exception {
-        URL url = new URL(BASE + "/models/" + model + ":generateContent");
-        HttpURLConnection conn = (HttpURLConnection) url.openConnection();
-        conn.setRequestMethod("POST");
-        conn.setConnectTimeout(20000);
-        conn.setReadTimeout(60000);
-        conn.setDoOutput(true);
-        conn.setRequestProperty("Content-Type", "application/json");
-        conn.setRequestProperty("x-goog-api-key", apiKey);
+    private static JSONArray textParts(String text) throws Exception {
+        return new JSONArray().put(new JSONObject().put("text", text));
+    }
 
+    private static JSONObject buildBody(JSONArray parts, String memoryContext)
+            throws Exception {
         String system = "You are JARVIS, a smart personal assistant. "
                 + "Reply short and clear (2-4 lines unless asked for detail). "
                 + "If the user writes Hinglish (Hindi in Roman script), reply in simple Hinglish. "
                 + "If the user writes English, reply in English. "
                 + "Never invent facts; if unsure, say so plainly.";
-
+        if (memoryContext != null && !memoryContext.trim().isEmpty()) {
+            system += "\n\n" + memoryContext.trim();
+        }
         JSONObject body = new JSONObject();
         JSONObject sys = new JSONObject();
         sys.put("parts", new JSONArray().put(new JSONObject().put("text", system)));
         body.put("systemInstruction", sys);
         JSONObject content = new JSONObject();
         content.put("role", "user");
-        content.put("parts", new JSONArray().put(new JSONObject().put("text", question)));
+        content.put("parts", parts);
         body.put("contents", new JSONArray().put(content));
+        return body;
+    }
 
-        try (OutputStream os = conn.getOutputStream()) {
-            os.write(body.toString().getBytes(StandardCharsets.UTF_8));
-        }
-
-        int code = conn.getResponseCode();
-        String response = readBody(conn, code);
-        if (code < 200 || code >= 300) throw httpError(code);
-
-        JSONObject root = new JSONObject(response);
+    private static String extractText(JSONObject root) {
         JSONArray candidates = root.optJSONArray("candidates");
         if (candidates == null || candidates.length() == 0) return null;
         JSONObject first = candidates.optJSONObject(0);
@@ -301,5 +442,112 @@ public class GeminiClient {
             if (p != null) out.append(p.optString("text", ""));
         }
         return out.toString();
+    }
+
+    private static String callModel(String apiKey, String model, JSONArray parts,
+                                    String memoryContext) throws Exception {
+        URL url = new URL(BASE + "/models/" + model + ":generateContent");
+        HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+        conn.setRequestMethod("POST");
+        conn.setConnectTimeout(20000);
+        conn.setReadTimeout(60000);
+        conn.setDoOutput(true);
+        conn.setRequestProperty("Content-Type", "application/json");
+        conn.setRequestProperty("x-goog-api-key", apiKey);
+
+        try (OutputStream os = conn.getOutputStream()) {
+            os.write(buildBody(parts, memoryContext).toString()
+                    .getBytes(StandardCharsets.UTF_8));
+        }
+
+        int code = conn.getResponseCode();
+        String response = readBody(conn, code);
+        if (code < 200 || code >= 300) throw httpError(code);
+        return extractText(new JSONObject(response));
+    }
+
+    private interface SentenceSink {
+        void onSentence(String sentence);
+    }
+
+    /** SSE streaming call. Emits each completed sentence to the sink as it
+     *  arrives and returns the full text. Throws GeminiException(404) before
+     *  emitting anything if the model is retired. */
+    private static String callModelStreaming(String apiKey, String model, String question,
+                                             String memoryContext, SentenceSink sink)
+            throws Exception {
+        URL url = new URL(BASE + "/models/" + model + ":streamGenerateContent?alt=sse");
+        HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+        conn.setRequestMethod("POST");
+        conn.setConnectTimeout(20000);
+        conn.setReadTimeout(60000);
+        conn.setDoOutput(true);
+        conn.setRequestProperty("Content-Type", "application/json");
+        conn.setRequestProperty("x-goog-api-key", apiKey);
+
+        try (OutputStream os = conn.getOutputStream()) {
+            os.write(buildBody(textParts(question), memoryContext).toString()
+                    .getBytes(StandardCharsets.UTF_8));
+        }
+
+        int code = conn.getResponseCode();
+        if (code < 200 || code >= 300) {
+            readBody(conn, code);
+            throw httpError(code);
+        }
+
+        StringBuilder full = new StringBuilder();
+        StringBuilder pending = new StringBuilder();
+        try (BufferedReader br = new BufferedReader(new InputStreamReader(
+                conn.getInputStream(), StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = br.readLine()) != null) {
+                line = line.trim();
+                if (!line.startsWith("data:")) continue;
+                String json = line.substring("data:".length()).trim();
+                if (json.isEmpty() || json.equals("[DONE]")) continue;
+                String delta;
+                try {
+                    delta = extractText(new JSONObject(json));
+                } catch (Exception e) {
+                    continue;
+                }
+                if (delta == null || delta.isEmpty()) continue;
+                full.append(delta);
+                pending.append(delta);
+                // Emit every sentence that is now complete (terminator
+                // followed by whitespace inside the buffer).
+                while (true) {
+                    int cut = sentenceCut(pending);
+                    if (cut < 0) break;
+                    String sentence = pending.substring(0, cut).trim();
+                    pending.delete(0, cut);
+                    if (!sentence.isEmpty()) sink.onSentence(sentence);
+                }
+            }
+        }
+        String rest = pending.toString().trim();
+        if (!rest.isEmpty()) sink.onSentence(rest);
+        return full.toString();
+    }
+
+    /** Index just past the first complete sentence in buf, or -1.
+     *  A sentence counts as complete only when its terminator is followed
+     *  by whitespace, so a terminator at the very end waits for more data
+     *  (or the final flush). */
+    private static int sentenceCut(StringBuilder buf) {
+        for (int i = 0; i < buf.length() - 1; i++) {
+            char c = buf.charAt(i);
+            if (c == '.' || c == '!' || c == '?' || c == '\u0964') {
+                char next = buf.charAt(i + 1);
+                boolean decimal = c == '.' && i > 0
+                        && Character.isDigit(buf.charAt(i - 1))
+                        && Character.isDigit(next);
+                if (!decimal && (next == ' ' || next == '\n' || next == '\t')) {
+                    return i + 1;
+                }
+            }
+        }
+        return -1;
     }
 }

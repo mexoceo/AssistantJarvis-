@@ -3,8 +3,19 @@
 Mexo JARVIS for PC (Windows first, Linux/macOS par bhi basic commands chalte hain).
 
 - Text mode hamesha chalta hai:  python jarvis_pc.py
+- HUD mode (dark window):        python jarvis_pc.py --hud
+  (tkinter Python ke saath aata hai; na mile to text mode khul jayega)
 - Voice mode (optional):        python jarvis_pc.py --voice
   (pip install SpeechRecognition PyAudio pyttsx3 chahiye; na ho to text mode)
+
+v2 features:
+- Memory: "yaad rakho <baat>" / "kya yaad hai" / "yaad bhool jao <...>" /
+  "saari yaad mita do" — isi folder ki memory.json me local save hoti hai,
+  aur Gemini sawaal ke saath context me jati hai.
+- Screen vision: "screen dekho" / "screen par kya hai" — screenshot Gemini ko
+  jata hai (pip install pillow chahiye). Password/OTP screen par ho to mat bolo.
+- Clipboard: "clipboard padho".  System info: "system info" / "battery"
+  (puri jaankari ke liye pip install psutil, warna basic info).
 
 Gemini API key code me kabhi mat likho. Do tareeke:
   1) Environment variable:  GEMINI_API_KEY
@@ -13,13 +24,19 @@ Gemini API key code me kabhi mat likho. Do tareeke:
 Sab free hai. Koi paid service nahi.
 """
 
+import base64
+import io
 import json
+import math
 import os
 import platform
+import queue
 import re
 import shutil
 import subprocess
 import sys
+import threading
+import time
 import urllib.parse
 import urllib.request
 import webbrowser
@@ -40,12 +57,36 @@ try:
 except Exception:
     pyttsx3 = None
 
+# Optional v2 libraries — na mile to woh feature saaf mana kar dega, baki chalega.
+try:
+    from PIL import Image, ImageGrab  # type: ignore  # screen vision
+except Exception:
+    Image = None
+    ImageGrab = None
+
+try:
+    import psutil  # type: ignore  # puri system info
+except Exception:
+    psutil = None
+
 _tts_engine = None
+_output_hook = None  # HUD mode yahan apna chat-log function lagata hai
+
+
+def set_output_hook(fn) -> None:
+    """HUD jaisi UI ke liye: speak() ka text wahan bhi bhejo. None = band."""
+    global _output_hook
+    _output_hook = fn
 
 
 def speak(text: str) -> None:
     """JARVIS ki awaaz (pyttsx3 ho tabhi). Text hamesha screen par bhi aata hai."""
     print(f"JARVIS: {text}")
+    if _output_hook is not None:
+        try:
+            _output_hook(text)
+        except Exception:
+            pass
     global _tts_engine
     if pyttsx3 is None:
         return
@@ -144,7 +185,101 @@ def discover_flash_models(key: str) -> list:
     return pick_flash_models(data.get("models", []))
 
 
-def ask_gemini(question: str) -> str:
+# ---------------- Memory (local memory.json) ----------------
+
+MEMORY_FILE = HERE / "memory.json"
+
+
+def load_memory() -> list:
+    """Yaad rakhi baatein list me. File na ho/kharab ho to khaali list."""
+    try:
+        data = json.loads(MEMORY_FILE.read_text(encoding="utf-8"))
+    except Exception:
+        return []
+    items = data.get("memories", []) if isinstance(data, dict) else data
+    if not isinstance(items, list):
+        return []
+    return [str(x).strip() for x in items if str(x).strip()]
+
+
+def save_memory(items: list) -> bool:
+    try:
+        MEMORY_FILE.write_text(
+            json.dumps({"memories": items}, ensure_ascii=False, indent=2),
+            encoding="utf-8")
+        return True
+    except Exception:
+        return False
+
+
+def remember(text: str) -> str:
+    text = " ".join(str(text).split()).strip(" .")
+    if not text:
+        return "Kya yaad rakhun, Sir? Bolo: yaad rakho <baat>."
+    items = load_memory()
+    if any(x.lower() == text.lower() for x in items):
+        return f'Ye pehle se yaad hai, Sir: "{text}"'
+    items.append(text)
+    if not save_memory(items):
+        return "Yaad save nahi ho payi, Sir. Folder me likhne ki permission check karo."
+    return f'Yaad rakh liya, Sir: "{text}" (kul {len(items)} baatein yaad hain)'
+
+
+def recall_memory() -> str:
+    items = load_memory()
+    if not items:
+        return ("Abhi kuch yaad nahi hai, Sir. "
+                "Bolo: yaad rakho <baat>, main yaad rakh lunga.")
+    lines = [f"Mujhe ye {len(items)} baatein yaad hain, Sir:"]
+    lines += [f"{i}. {x}" for i, x in enumerate(items, 1)]
+    return "\n".join(lines)
+
+
+def forget_memory(query: str) -> str:
+    query = " ".join(str(query).split()).strip(" .")
+    if not query:
+        return "Kya bhoolun, Sir? Bolo: yaad bhool jao <baat>."
+    items = load_memory()
+    kept = [x for x in items if query.lower() not in x.lower()]
+    removed = [x for x in items if query.lower() in x.lower()]
+    if not removed:
+        return f'"{query}" se milti koi yaad nahi mili, Sir. "kya yaad hai" bol ke list dekho.'
+    if not save_memory(kept):
+        return "Yaad mitayi nahi ja saki, Sir. Folder permission check karo."
+    return (f"Bhool gaya, Sir: " + "; ".join(f'"{x}"' for x in removed)
+            + f" (ab {len(kept)} baatein yaad hain)")
+
+
+def clear_memory() -> str:
+    count = len(load_memory())
+    if not save_memory([]):
+        return "Yaad mitayi nahi ja saki, Sir. Folder permission check karo."
+    return f"Saari yaad mita di, Sir ({count} baatein gayi). Ab kuch yaad nahi hai."
+
+
+def _memory_context() -> str:
+    """Gemini ke liye yaadon ka chhota context (aakhri 50, ~4000 chars tak)."""
+    items = load_memory()[-50:]
+    if not items:
+        return ""
+    text = "\n".join(f"- {x}" for x in items)
+    return ("\nUser ke baare me yaad rakhi baatein (sirf relevant ho tabhi use karo, "
+            "bina poochhe mat dohrao):\n" + text[:4000])
+
+
+def _gemini_body(question: str, system: str,
+                 image_b64: str = "", image_mime: str = "image/jpeg") -> bytes:
+    parts = [{"text": question}]
+    if image_b64:
+        parts.append({"inlineData": {"mimeType": image_mime, "data": image_b64}})
+    return json.dumps({
+        "systemInstruction": {"parts": [{"text": system}]},
+        "contents": [{"role": "user", "parts": parts}],
+    }).encode("utf-8")
+
+
+def ask_gemini(question: str, image_b64: str = "",
+               image_mime: str = "image/jpeg") -> str:
     key = load_api_key()
     if not key:
         return ("Is sawaal ke liye Gemini key chahiye, Sir. config.example.json ko "
@@ -154,11 +289,9 @@ def ask_gemini(question: str) -> str:
     system = ("You are JARVIS, a smart personal assistant. Reply short and clear "
               "(2-4 lines unless asked for detail). If the user writes Hinglish, "
               "reply in simple Hinglish. If English, reply in English. "
-              "Never invent facts; if unsure, say so plainly.")
-    body = json.dumps({
-        "systemInstruction": {"parts": [{"text": system}]},
-        "contents": [{"role": "user", "parts": [{"text": question}]}],
-    }).encode("utf-8")
+              "Never invent facts; if unsure, say so plainly."
+              + _memory_context())
+    body = _gemini_body(question, system, image_b64, image_mime)
     def call(model: str):
         """(text, http_code) — text mile to jawab, warna code se faisla."""
         url = f"{API_BASE}/models/{model}:generateContent"
@@ -344,6 +477,132 @@ def power_action(action: str, confirm) -> str:
         return f"Ye nahi ho paya, Sir: {e}"
 
 
+# ---------------- Clipboard ----------------
+
+def read_clipboard():
+    """(text, error) — platform ke hisaab se clipboard padho."""
+    system = platform.system()
+    if IS_WINDOWS:
+        cmd = ["powershell", "-NoProfile", "-Command", "Get-Clipboard"]
+    elif system == "Darwin":
+        cmd = ["pbpaste"]
+    elif shutil.which("xclip"):
+        cmd = ["xclip", "-selection", "clipboard", "-o"]
+    elif shutil.which("wl-paste"):
+        cmd = ["wl-paste"]
+    elif shutil.which("xsel"):
+        cmd = ["xsel", "--clipboard", "--output"]
+    else:
+        return "", ("Clipboard padhne ka tool nahi mila, Sir. Linux par "
+                    "'sudo apt install xclip' (ya Wayland par wl-clipboard) "
+                    "install karo, phir dobara bolo.")
+    try:
+        done = subprocess.run(cmd, capture_output=True, text=True,
+                              encoding="utf-8", errors="replace", timeout=10)
+    except FileNotFoundError:
+        return "", f"Clipboard tool ({cmd[0]}) nahi mila, Sir."
+    except Exception as e:
+        return "", f"Clipboard nahi padh paya, Sir: {e}"
+    if done.returncode != 0:
+        return "", "Clipboard nahi padh paya, Sir. Kuch copy karke dobara bolo."
+    return done.stdout or "", ""
+
+
+def clipboard_reply() -> str:
+    text, error = read_clipboard()
+    if error:
+        return error
+    text = text.strip()
+    if not text:
+        return "Clipboard khaali hai, Sir. Pehle kuch copy karo, phir bolo."
+    if len(text) > 500:
+        return (f"Clipboard me ye hai, Sir (kul {len(text)} characters, "
+                f"pehle 500 suna raha hoon):\n{text[:500]}...")
+    return f"Clipboard me ye hai, Sir:\n{text}"
+
+
+# ---------------- System info ----------------
+
+def _gb(num_bytes) -> str:
+    return f"{num_bytes / (1024 ** 3):.1f} GB"
+
+
+def system_info() -> str:
+    lines = [f"System: {platform.system()} {platform.release()} "
+             f"({platform.machine()}), processor: "
+             f"{platform.processor() or 'pata nahi'}"]
+    try:
+        disk = shutil.disk_usage(Path.home())
+        lines.append(f"Disk: {_gb(disk.free)} khaali / {_gb(disk.total)} kul")
+    except Exception:
+        pass
+    if psutil is None:
+        cores = os.cpu_count()
+        if cores:
+            lines.append(f"CPU cores: {cores}")
+        lines.append("Live CPU/RAM/battery ke liye ek baar "
+                     "'pip install psutil' chalao, Sir. "
+                     "Bina uske ye basic jaankari hai.")
+        return "\n".join(lines)
+    try:
+        lines.append(f"CPU: {psutil.cpu_percent(interval=0.5):.0f}% busy "
+                     f"({psutil.cpu_count()} cores)")
+        mem = psutil.virtual_memory()
+        lines.append(f"RAM: {_gb(mem.used)} / {_gb(mem.total)} "
+                     f"({mem.percent:.0f}% use ho rahi hai)")
+        battery = None
+        try:
+            battery = psutil.sensors_battery()
+        except Exception:
+            battery = None
+        if battery is not None:
+            plug = "charger laga hai" if battery.power_plugged else "charger nahi laga"
+            lines.append(f"Battery: {battery.percent:.0f}% ({plug})")
+        else:
+            lines.append("Battery: jaankari nahi mili (desktop ho sakta hai)")
+        uptime_h = (time.time() - psutil.boot_time()) / 3600
+        lines.append(f"PC chale hue: {uptime_h:.1f} ghante")
+    except Exception as e:
+        lines.append(f"Kuch jaankari nahi mili, Sir: {e}")
+    return "\n".join(lines)
+
+
+# ---------------- Screen vision ----------------
+
+def capture_screen_b64(max_width: int = 1280):
+    """(base64_jpeg, error) — screenshot chhota karke bhejne layak banao."""
+    if ImageGrab is None or Image is None:
+        return "", ("Screen dekhne ke liye Pillow chahiye, Sir. Ek baar "
+                    "'pip install pillow' chalao, phir 'screen dekho' bolo.")
+    try:
+        img = ImageGrab.grab()
+        if img.width > max_width:
+            height = max(1, int(img.height * max_width / img.width))
+            resample = getattr(Image, "LANCZOS", None)
+            img = img.resize((max_width, height), resample) \
+                if resample is not None else img.resize((max_width, height))
+        if getattr(img, "mode", "RGB") != "RGB":
+            img = img.convert("RGB")
+        buf = io.BytesIO()
+        img.save(buf, format="JPEG", quality=80)
+        return base64.b64encode(buf.getvalue()).decode("ascii"), ""
+    except Exception as e:
+        return "", f"Screenshot nahi le paya, Sir: {e}"
+
+
+def describe_screen(user_words: str = "") -> str:
+    image_b64, error = capture_screen_b64()
+    if error:
+        return error
+    prompt = ("Ye mere PC ki screen ka screenshot hai. Simple Hinglish me batao: "
+              "screen par kya khula hai, main cheezein/text kya hain, aur koi "
+              "error ya dhyaan dene wali baat ho to woh bhi. Short rakho.")
+    words = " ".join(str(user_words).split()).strip()
+    if words:
+        prompt += f'\nMaine kaha tha: "{words}" — is hisaab se jawab do.'
+    return ask_gemini(prompt, image_b64=image_b64, image_mime="image/jpeg")
+
+
 # ---------------- Command engine ----------------
 
 def clean_query(cmd: str, site: str) -> str:
@@ -362,6 +621,47 @@ def handle(cmd: str, confirm) -> bool:
     if s.startswith(" jarvis ") and len(s.strip()) > 6:
         s = " " + s.strip()[6:].strip() + " "
 
+    # v2 commands pehle — taaki "yaad rakho pc band karna hai" jaisi baat
+    # galti se power/exit command na ban jaye.
+    low = s.strip()
+    raw_cmd = re.sub(r"^jarvis[\s,]+", "", raw.strip(), flags=re.I)
+    if any(w in low for w in ("saari yaad mita", "saari memory mita",
+                               "saari yaad saaf", "memory clear",
+                               "yaad mita do", "sab bhool jao")):
+        if confirm("Saari yaad mita dun, Sir? Ye wapas nahi aayegi. (haan/yes likho)"):
+            speak(clear_memory())
+        else:
+            speak("Theek hai Sir, yaad barkarar hai. Kuch nahi mitaya.")
+        return True
+    m = re.match(r"(?:yaad bhool jao|bhool jao|forget)\s+(.+)$", raw_cmd, re.I)
+    if m or low in ("yaad bhool jao", "bhool jao"):
+        speak(forget_memory(m.group(1) if m else ""))
+        return True
+    m = re.match(r"(?:yaad rakho|yaad rakhna|remember)\b\s*[:,-]?\s*(.*)$",
+                 raw_cmd, re.I)
+    if m:
+        speak(remember(m.group(1)))
+        return True
+    if any(w in low for w in ("kya yaad hai", "yaad hai kya", "meri yaadein",
+                               "memory dikhao", "memory batao", "kya kya yaad")):
+        speak(recall_memory())
+        return True
+    if any(w in low for w in ("screen dekho", "screen par kya", "screen pe kya",
+                               "screen batao", "meri screen", "screenshot dekho",
+                               "screenshot lo", "screen check")):
+        speak("Screen dekh raha hoon, Sir...")
+        speak(describe_screen(raw))
+        return True
+    if any(w in low for w in ("clipboard", "copy kiya hua")):
+        speak(clipboard_reply())
+        return True
+    if low == "battery" or any(w in low for w in ("system info", "system information", "system status",
+                               "cpu ram", "cpu usage", "ram kitni", "battery kitni",
+                               "battery status", "battery check", "battery batao",
+                               "pc ki halat", "pc status")):
+        speak(system_info())
+        return True
+
     if any(w in s for w in (" exit ", " band ho jao", " bye ", " quit ", " ruk jao")):
         speak("Theek hai Sir, main band ho raha hoon. Phir milenge.")
         return False
@@ -369,7 +669,10 @@ def handle(cmd: str, confirm) -> bool:
     if any(w in s for w in (" madad ", " help ", " kya kar sakte")):
         speak("Main ye kar sakta hoon, Sir: app ya website kholna (\"Chrome kholo\"), "
               "Google/YouTube search, file ya folder kholna (\"Downloads kholo\"), "
-              "time/date batana, PC lock/sleep/restart/shutdown (pehle poochh kar), "
+              "time/date batana, baatein yaad rakhna (\"yaad rakho ...\", "
+              "\"kya yaad hai\"), screen dekhna (\"screen dekho\"), "
+              "clipboard padhna (\"clipboard padho\"), system info / battery, "
+              "PC lock/sleep/restart/shutdown (pehle poochh kar), "
               "aur Gemini key ho to koi bhi sawaal ka jawab.")
         return True
 
@@ -499,8 +802,169 @@ def run_voice_mode() -> None:
             break
 
 
+def run_hud_mode() -> None:
+    """Dark HUD window: animated ring + chat log + input. Wahi handle() engine.
+
+    Command alag thread me chalta hai taaki ring ghumta rahe; output aur
+    confirmation dialog queue se main (tkinter) thread par aate hain.
+    tkinter/display na mile to text mode fallback.
+    """
+    try:
+        import tkinter as tk
+        from tkinter import messagebox
+        root = tk.Tk()
+    except Exception:
+        speak("HUD window nahi khuli, Sir (tkinter/display nahi mila). "
+              "Text mode chala raha hoon.")
+        run_text_mode()
+        return
+
+    BG, PANEL, CYAN, BLUE, TEXT, MUTED = \
+        "#050a12", "#0a1626", "#22d3ee", "#2563eb", "#e2e8f0", "#94a3b8"
+    root.title("Mexo JARVIS")
+    root.geometry("720x660")
+    root.minsize(520, 520)
+    root.configure(bg=BG)
+
+    tk.Label(root, text="J A R V I S", bg=BG, fg=CYAN,
+             font=("Segoe UI", 20, "bold")).pack(pady=(14, 0))
+    status = tk.Label(root, text="Ready, Sir", bg=BG, fg=MUTED,
+                      font=("Segoe UI", 11))
+    status.pack()
+
+    canvas = tk.Canvas(root, width=240, height=240, bg=BG,
+                       highlightthickness=0)
+    canvas.pack(pady=6)
+
+    log = tk.Text(root, bg=PANEL, fg=TEXT, wrap="word", height=10,
+                  font=("Segoe UI", 11), relief="flat", padx=10, pady=8,
+                  state="disabled")
+    log.tag_configure("you", foreground=CYAN)
+    log.tag_configure("jarvis", foreground=TEXT)
+    log.pack(fill="both", expand=True, padx=16, pady=(4, 8))
+
+    row = tk.Frame(root, bg=BG)
+    row.pack(fill="x", padx=16, pady=(0, 6))
+    entry = tk.Entry(row, bg=PANEL, fg=TEXT, insertbackground=CYAN,
+                     font=("Segoe UI", 12), relief="flat")
+    entry.pack(side="left", fill="x", expand=True, ipady=8, padx=(0, 8))
+    send_btn = tk.Button(row, text="Send", bg=BLUE, fg="white",
+                         activebackground=CYAN, relief="flat",
+                         font=("Segoe UI", 12, "bold"), padx=18)
+    send_btn.pack(side="right", ipady=6)
+    tk.Label(root, bg=BG, fg=MUTED, font=("Segoe UI", 9),
+             text='Try: "yaad rakho mera naam Mexo hai"  •  "screen dekho"  •  '
+                  '"system info"  •  "chrome kholo"  •  "exit"'
+             ).pack(pady=(0, 12))
+
+    state = {"angle": 0.0, "busy": False}
+    out_q: "queue.Queue" = queue.Queue()      # speak() ka text
+    confirm_q: "queue.Queue" = queue.Queue()  # (sawaal, event, jawab-list)
+    done_q: "queue.Queue" = queue.Queue()     # handle() ka True/False
+
+    def append_log(who: str, text: str) -> None:
+        log.configure(state="normal")
+        log.insert("end", f"{who}: {text}\n", "you" if who == "You" else "jarvis")
+        log.see("end")
+        log.configure(state="disabled")
+
+    def hud_confirm(question: str) -> bool:
+        event = threading.Event()
+        answer = [False]
+        confirm_q.put((question, event, answer))
+        event.wait(timeout=180)
+        return bool(answer[0])
+
+    def worker(cmd: str) -> None:
+        try:
+            keep = handle(cmd, hud_confirm)
+        except Exception as e:  # HUD kabhi crash na ho
+            speak(f"Kuch gadbad ho gayi, Sir: {e}")
+            keep = True
+        done_q.put(keep)
+
+    def submit(_event=None) -> None:
+        cmd = entry.get().strip()
+        if not cmd:
+            return
+        if state["busy"]:
+            status.configure(text="Pehle wala kaam chal raha hai, Sir...")
+            return
+        entry.delete(0, "end")
+        append_log("You", cmd)
+        state["busy"] = True
+        status.configure(text="Soch raha hoon, Sir...", fg=CYAN)
+        threading.Thread(target=worker, args=(cmd,), daemon=True).start()
+
+    send_btn.configure(command=submit)
+    entry.bind("<Return>", submit)
+    entry.focus_set()
+
+    def animate() -> None:
+        state["angle"] = (state["angle"] + (6 if state["busy"] else 2)) % 360
+        a = state["angle"]
+        pulse = 6 * math.sin(time.time() * 2.2)
+        c = 120  # canvas centre
+        canvas.delete("ring")
+        for radius, start, extent, width, colour in (
+                (104 + pulse, a, 100, 5, CYAN),
+                (104 + pulse, a + 180, 100, 5, BLUE),
+                (84 - pulse, -a, 140, 3, BLUE),
+                (84 - pulse, -a + 180, 140, 3, CYAN),
+                (62, a * 1.6, 70, 3, CYAN),
+                (62, a * 1.6 + 180, 70, 3, BLUE)):
+            canvas.create_arc(c - radius, c - radius, c + radius, c + radius,
+                              start=start, extent=extent, style="arc",
+                              width=width, outline=colour, tags="ring")
+        core = 26 + pulse / 2
+        canvas.create_oval(c - core, c - core, c + core, c + core,
+                           fill=PANEL, outline=CYAN, width=2, tags="ring")
+        canvas.create_text(c, c, text="J", fill=CYAN, tags="ring",
+                           font=("Segoe UI", 22, "bold"))
+        root.after(50, animate)
+
+    def poll() -> None:
+        try:
+            while True:
+                append_log("JARVIS", out_q.get_nowait())
+        except queue.Empty:
+            pass
+        try:
+            while True:
+                question, event, answer = confirm_q.get_nowait()
+                answer[0] = messagebox.askyesno("JARVIS — confirmation",
+                                                question, parent=root)
+                event.set()
+        except queue.Empty:
+            pass
+        try:
+            keep = done_q.get_nowait()
+            state["busy"] = False
+            if keep:
+                status.configure(text="Ready, Sir", fg=MUTED)
+            else:
+                status.configure(text="Band ho raha hoon, Sir...", fg=MUTED)
+                root.after(900, root.destroy)
+                return
+        except queue.Empty:
+            pass
+        root.after(100, poll)
+
+    set_output_hook(out_q.put)
+    append_log("JARVIS", "HUD ready hai, Sir. Neeche command likho, "
+                         "band karne ke liye 'exit' likho.")
+    animate()
+    poll()
+    try:
+        root.mainloop()
+    finally:
+        set_output_hook(None)
+
+
 if __name__ == "__main__":
-    if "--voice" in sys.argv:
+    if "--hud" in sys.argv:
+        run_hud_mode()
+    elif "--voice" in sys.argv:
         run_voice_mode()
     else:
         run_text_mode()

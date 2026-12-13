@@ -2,13 +2,18 @@ package com.mexo.jarvis;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.AlarmManager;
 import android.app.AlertDialog;
+import android.app.PendingIntent;
+import android.content.ContentValues;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.database.Cursor;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -17,24 +22,30 @@ import android.hardware.camera2.CameraManager;
 import android.media.AudioManager;
 import android.net.Uri;
 import android.os.BatteryManager;
+import android.os.Build;
 import android.os.Bundle;
 import android.provider.AlarmClock;
 import android.provider.ContactsContract;
+import android.provider.MediaStore;
 import android.speech.RecognitionListener;
 import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
 import android.speech.tts.TextToSpeech;
+import android.speech.tts.UtteranceProgressListener;
 import android.speech.tts.Voice;
 import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
 import java.net.URLEncoder;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -48,19 +59,27 @@ import java.util.regex.Pattern;
 public class MainActivity extends Activity {
 
     private static final int REQ_PERMS = 1001;
+    private static final int REQ_CAMERA = 2001;
+    private static final int REQ_GALLERY = 2002;
 
     private TextView logView;
     private TextView statusView;
     private ScrollView scroll;
     private EditText input;
     private Button micButton;
+    private HudRingView hudRing;
 
     private TextToSpeech tts;
     private boolean ttsReady = false;
     private SpeechRecognizer recognizer;
     private boolean listening = false;
     private SecureStore store;
+    private MemoryStore memory;
     private String pendingCommand = null;
+    private Uri pendingCameraUri = null;
+    private int pendingUtterances = 0;
+    private volatile HudRingView.State hudState = HudRingView.State.IDLE;
+    private int utteranceSeq = 0;
 
     private static final int BG = Color.parseColor("#050B14");
     private static final int CARD = Color.parseColor("#0B1B2E");
@@ -72,6 +91,8 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         store = new SecureStore(this);
+        memory = new MemoryStore(this);
+        ReminderReceiver.ensureChannel(this);
         buildUi();
         initTts();
         requestNeededPermissions();
@@ -79,7 +100,7 @@ public class MainActivity extends Activity {
                 + (store.hasApiKey()
                 ? "Gemini connected hai."
                 : "Sawaal-jawab ke liye Settings me free Gemini API key dalo."));
-        setStatus(store.hasApiKey() ? "Online - Gemini connected" : "Local commands ready - add Gemini key in Settings");
+        setHudState(HudRingView.State.IDLE);
     }
 
     // ---------------- UI ----------------
@@ -110,8 +131,11 @@ public class MainActivity extends Activity {
         root.addView(header);
 
         statusView = new TextView(this);
-        statusView.setTextColor(MUTED);
-        statusView.setTextSize(13);
+        statusView.setText("Ready");
+        statusView.setTextColor(ACCENT);
+        statusView.setTextSize(14);
+        statusView.setTypeface(Typeface.DEFAULT_BOLD);
+        statusView.setGravity(Gravity.CENTER);
         statusView.setPadding(0, dp(4), 0, dp(10));
         root.addView(statusView);
 
@@ -131,23 +155,35 @@ public class MainActivity extends Activity {
         scroll.addView(logView);
         root.addView(scroll);
 
+        // HUD ring with the mic button in its centre.
+        FrameLayout hudFrame = new FrameLayout(this);
+        LinearLayout.LayoutParams hudLp = new LinearLayout.LayoutParams(dp(232), dp(232));
+        hudLp.gravity = Gravity.CENTER_HORIZONTAL;
+        hudLp.topMargin = dp(10);
+        hudLp.bottomMargin = dp(10);
+        hudFrame.setLayoutParams(hudLp);
+
+        hudRing = new HudRingView(this);
+        hudFrame.addView(hudRing, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT));
+
         micButton = new Button(this);
-        micButton.setText("MIC\nTap and speak");
+        micButton.setText("MIC");
         micButton.setTextColor(Color.WHITE);
-        micButton.setTextSize(18);
+        micButton.setTextSize(17);
         micButton.setTypeface(Typeface.DEFAULT_BOLD);
         GradientDrawable micBg = new GradientDrawable();
         micBg.setShape(GradientDrawable.OVAL);
         micBg.setColor(Color.parseColor("#0369A1"));
-        micBg.setStroke(dp(3), ACCENT);
+        micBg.setStroke(dp(2), ACCENT);
         micButton.setBackground(micBg);
-        LinearLayout.LayoutParams micLp = new LinearLayout.LayoutParams(dp(150), dp(150));
-        micLp.gravity = Gravity.CENTER_HORIZONTAL;
-        micLp.topMargin = dp(14);
-        micLp.bottomMargin = dp(14);
+        FrameLayout.LayoutParams micLp = new FrameLayout.LayoutParams(dp(88), dp(88));
+        micLp.gravity = Gravity.CENTER;
         micButton.setLayoutParams(micLp);
         micButton.setOnClickListener(v -> toggleListening());
-        root.addView(micButton);
+        hudFrame.addView(micButton);
+        root.addView(hudFrame);
 
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
@@ -184,7 +220,7 @@ public class MainActivity extends Activity {
         root.addView(row);
 
         TextView hint = new TextView(this);
-        hint.setText("Try: \"Torch chalu karo\"  •  \"Mummy ko call karo\"  •  \"Battery kitni hai\"");
+        hint.setText("Try: 'Torch chalu karo'  •  'Ye kya hai'  •  'Yaad rakho mera exam kal hai'");
         hint.setTextColor(MUTED);
         hint.setTextSize(12);
         hint.setGravity(Gravity.CENTER);
@@ -220,13 +256,26 @@ public class MainActivity extends Activity {
         });
     }
 
-    private void setStatus(String s) {
-        runOnUiThread(() -> statusView.setText(s));
+    private void setHudState(HudRingView.State state) {
+        hudState = state;
+        runOnUiThread(() -> {
+            if (hudRing != null) hudRing.setState(state);
+            String label;
+            switch (state) {
+                case LISTENING: label = "Listening"; break;
+                case THINKING: label = "Thinking"; break;
+                case SPEAKING: label = "Speaking"; break;
+                case IDLE:
+                default: label = "Ready"; break;
+            }
+            statusView.setText(label);
+        });
     }
 
     private void reply(String text) {
         addLog("JARVIS", text);
         speak(text);
+        if (!ttsReady) setHudState(HudRingView.State.IDLE);
     }
 
     // ---------------- Settings ----------------
@@ -259,14 +308,14 @@ public class MainActivity extends Activity {
                         return;
                     }
                     store.saveApiKey(key);
-                    setStatus("Online - Gemini connected");
+                    setHudState(HudRingView.State.IDLE);
                     reply("Key save ho gayi, Sir. Ab koi bhi sawaal poochho.");
                 })
                 .setNegativeButton("Cancel", null);
         if (store.hasApiKey()) {
             builder.setNeutralButton("Remove key", (d, w) -> {
                 store.clearApiKey();
-                setStatus("Local commands ready - add Gemini key in Settings");
+                setHudState(HudRingView.State.IDLE);
                 Toast.makeText(this, "Key hata di gayi", Toast.LENGTH_SHORT).show();
             });
         }
@@ -283,6 +332,10 @@ public class MainActivity extends Activity {
             need.add(Manifest.permission.READ_CONTACTS);
         if (checkSelfPermission(Manifest.permission.CALL_PHONE) != PackageManager.PERMISSION_GRANTED)
             need.add(Manifest.permission.CALL_PHONE);
+        if (Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED)
+            need.add(Manifest.permission.POST_NOTIFICATIONS);
         if (!need.isEmpty()) {
             requestPermissions(need.toArray(new String[0]), REQ_PERMS);
         }
@@ -322,14 +375,52 @@ public class MainActivity extends Activity {
                         }
                     }
                 } catch (Exception ignored) { }
+                tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+                    @Override public void onStart(String id) {
+                        if (!listening) setHudState(HudRingView.State.SPEAKING);
+                    }
+                    @Override public void onDone(String id) { utteranceFinished(); }
+                    @Override public void onError(String id) { utteranceFinished(); }
+                });
             }
         });
+    }
+
+    private void utteranceFinished() {
+        runOnUiThread(() -> {
+            if (pendingUtterances > 0) pendingUtterances--;
+            if (pendingUtterances == 0 && !listening
+                    && hudState == HudRingView.State.SPEAKING) {
+                setHudState(HudRingView.State.IDLE);
+            }
+        });
+    }
+
+    /** Barge-in: stop any speech immediately (mic tap / new command). */
+    private void stopSpeaking() {
+        if (tts != null) tts.stop();
+        pendingUtterances = 0;
     }
 
     private void speak(String text) {
         if (ttsReady && tts != null) {
             String clean = text.replaceAll("[*_#`]", "");
-            tts.speak(clean, TextToSpeech.QUEUE_FLUSH, null, "jarvis");
+            pendingUtterances = 1;
+            tts.speak(clean, TextToSpeech.QUEUE_FLUSH, null,
+                    "jarvis-" + (++utteranceSeq));
+        }
+    }
+
+    /** Queue one sentence after the current speech (streaming answers). */
+    private void speakQueued(String text, boolean first) {
+        if (ttsReady && tts != null) {
+            String clean = text.replaceAll("[*_#`]", "").trim();
+            if (clean.isEmpty()) return;
+            if (first) pendingUtterances = 1;
+            else pendingUtterances++;
+            tts.speak(clean,
+                    first ? TextToSpeech.QUEUE_FLUSH : TextToSpeech.QUEUE_ADD,
+                    null, "jarvis-" + (++utteranceSeq));
         }
     }
 
@@ -347,14 +438,14 @@ public class MainActivity extends Activity {
             reply("Is phone me voice recognition available nahi hai. Neeche type karke command do.");
             return;
         }
-        if (tts != null) tts.stop();
+        stopSpeaking();
         if (recognizer != null) recognizer.destroy();
         recognizer = SpeechRecognizer.createSpeechRecognizer(this);
         recognizer.setRecognitionListener(new RecognitionListener() {
             @Override public void onReadyForSpeech(Bundle p) {
                 listening = true;
-                micButton.setText("Listening...\nBoliye, Sir");
-                setStatus("Listening...");
+                micButton.setText("STOP");
+                setHudState(HudRingView.State.LISTENING);
             }
             @Override public void onBeginningOfSpeech() { }
             @Override public void onRmsChanged(float v) { }
@@ -396,8 +487,8 @@ public class MainActivity extends Activity {
 
     private void stopUiListening() {
         listening = false;
-        micButton.setText("MIC\nTap and speak");
-        setStatus(store.hasApiKey() ? "Online - Gemini connected" : "Local commands ready");
+        micButton.setText("MIC");
+        setHudState(HudRingView.State.IDLE);
     }
 
     @Override
@@ -412,6 +503,7 @@ public class MainActivity extends Activity {
     private void handleCommand(String raw) {
         String cmd = raw.trim();
         if (cmd.isEmpty()) return;
+        stopSpeaking();
         addLog("You", cmd);
         String s = " " + cmd.toLowerCase(Locale.ROOT).replaceAll("[?.!,]", " ").trim() + " ";
         if (s.startsWith(" jarvis ") && s.trim().length() > 6) {
@@ -423,7 +515,10 @@ public class MainActivity extends Activity {
             if (has(s, " madad ", " help ", " kya kar sakte", " kya kya kar")) {
                 reply("Main ye kar sakta hoon, Sir: koi bhi app kholna (\"YouTube kholo\"), "
                         + "call lagana (\"Mummy ko call karo\"), WhatsApp message taiyaar karna, "
-                        + "torch, alarm, time, date, battery, YouTube/Google search, "
+                        + "torch, alarm, reminder (\"kal subah 7 baje yaad dilana dawai\"), "
+                        + "yaadein (\"yaad rakho...\", \"kya yaad hai\"), "
+                        + "photo dekhna (\"ye kya hai\", \"gallery se photo\"), "
+                        + "time, date, battery, YouTube/Google search, "
                         + "aur Gemini key ho to koi bhi sawaal ka jawab.");
                 return;
             }
@@ -432,6 +527,21 @@ public class MainActivity extends Activity {
                     || trimmed.equals("hi jarvis") || trimmed.equals("hey jarvis")
                     || trimmed.equals("namaste") || trimmed.equals("hello jarvis")) {
                 reply("Hello Sir. Boliye, kya karna hai?");
+                return;
+            }
+
+            // Memory (yaadein) - before reminder, "yaad rakho" is not a reminder
+            if (handleMemoryCommand(cmd, s)) return;
+
+            // Vision: camera / gallery photo
+            if (has(s, "gallery se photo", "photo chuno", "gallery se chuno",
+                    "gallery kholo", "photo select")) {
+                openGallery();
+                return;
+            }
+            if (has(s, "photo lo", "photo le lo", "camera kholo", "ye kya hai",
+                    "yeh kya hai", "photo kheecho", "photo khicho")) {
+                openCamera();
                 return;
             }
 
@@ -461,8 +571,12 @@ public class MainActivity extends Activity {
                 return;
             }
 
-            // Alarm / reminder
-            if (has(s, "alarm", "reminder", "yaad dila")) {
+            // Reminder (naya system: notification) vs Alarm (purana Clock app)
+            if (has(s, "yaad dilana", "yaad dila", "reminder")) {
+                setReminder(cmd, s);
+                return;
+            }
+            if (has(s, "alarm")) {
                 setAlarm(cmd, s);
                 return;
             }
@@ -711,6 +825,358 @@ public class MainActivity extends Activity {
         }
     }
 
+    // ---------------- Memory (yaadein) ----------------
+
+    /** @return true if the command was a memory command. */
+    private boolean handleMemoryCommand(String cmd, String s) {
+        String t = s.trim();
+
+        if (has(s, "saari yaad mita", "saari yaadein mita", "yaadein mita", "sab yaad mita",
+                "saari yaadein bhool", "sab bhool jao", "sab kuch bhool jao")) {
+            int n = memory.clear();
+            reply(n == 0 ? "Koi yaad thi hi nahi, Sir."
+                    : "Theek hai Sir, saari " + n + " yaadein mita di.");
+            return true;
+        }
+        if (has(s, "kya yaad hai", "kya kya yaad", "meri yaadein",
+                "yaadein batao", "yaad hai kya")) {
+            List<String> items = memory.list();
+            if (items.isEmpty()) {
+                reply("Abhi kuch yaad nahi hai, Sir. Bolo \"yaad rakho\" ke baad jo yaad rakhna hai.");
+            } else {
+                StringBuilder sb = new StringBuilder();
+                sb.append("Sir, mujhe ye ").append(items.size()).append(" baatein yaad hain: ");
+                for (int i = 0; i < items.size(); i++) {
+                    sb.append(i + 1).append(". ").append(items.get(i)).append(". ");
+                }
+                reply(sb.toString().trim());
+            }
+            return true;
+        }
+        String forget = extractAfterPhrase(t, "yaad bhool jao", "bhool jao", "yaad mita do");
+        if (forget != null) {
+            if (forget.isEmpty()) {
+                reply("Kya bhool jaun, Sir? Bolo jaise \"bhool jao exam wali baat\".");
+                return true;
+            }
+            List<String> removed = memory.removeMatching(forget);
+            if (removed.isEmpty()) {
+                reply("\"" + forget + "\" se milti koi yaad nahi mili, Sir.");
+            } else {
+                reply("Theek hai Sir, bhool gaya: " + String.join("; ", removed));
+            }
+            return true;
+        }
+        String remember = extractAfterPhrase(t, "yaad rakho", "yaad rakhna", "yaad kar lo");
+        if (remember != null) {
+            if (remember.isEmpty()) {
+                reply("Kya yaad rakhun, Sir? \"Yaad rakho\" ke baad baat bolo.");
+                return true;
+            }
+            boolean added = memory.add(remember);
+            reply(added ? "Yaad rakh liya, Sir: " + remember
+                    : "Ye pehle se yaad hai, Sir: " + remember);
+            return true;
+        }
+        return false;
+    }
+
+    /** Text after the first matching phrase, "" if phrase is at the end,
+     *  null if no phrase matched. Works on the lowercased command. */
+    private String extractAfterPhrase(String t, String... phrases) {
+        for (String phrase : phrases) {
+            int i = t.indexOf(phrase);
+            if (i >= 0) {
+                String after = t.substring(i + phrase.length())
+                        .replaceAll("^[\\s,:-]+", "").trim();
+                if (!after.isEmpty()) return after;
+                // "Mera exam kal hai yaad rakho" - baat phrase se pehle hai.
+                String before = t.substring(0, i)
+                        .replaceAll("[\\s,:-]+$", "")
+                        .replaceAll("\\b(ye|yeh|yaad)$", "").trim();
+                return before;
+            }
+        }
+        return null;
+    }
+
+    // ---------------- Vision (camera / gallery) ----------------
+
+    private boolean geminiKeyMissing() {
+        String key = store.getApiKey();
+        return key == null || key.isEmpty();
+    }
+
+    private void openCamera() {
+        if (geminiKeyMissing()) {
+            reply("Photo samajhne ke liye Gemini chahiye, Sir. Upar Settings me free Gemini API key dalo.");
+            return;
+        }
+        Intent intent = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
+        pendingCameraUri = null;
+        if (Build.VERSION.SDK_INT >= 29) {
+            // Full-size photo into Pictures/JARVIS via MediaStore - no
+            // storage permission and no FileProvider needed on API 29+.
+            try {
+                ContentValues values = new ContentValues();
+                values.put(MediaStore.Images.Media.DISPLAY_NAME,
+                        "jarvis_" + System.currentTimeMillis() + ".jpg");
+                values.put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg");
+                values.put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/JARVIS");
+                pendingCameraUri = getContentResolver().insert(
+                        MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values);
+            } catch (Exception ignored) {
+                pendingCameraUri = null;
+            }
+        }
+        if (pendingCameraUri != null) {
+            intent.putExtra(MediaStore.EXTRA_OUTPUT, pendingCameraUri);
+            intent.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                    | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        }
+        // API 26-28 (or insert failed): camera returns a small thumbnail.
+        try {
+            startActivityForResult(intent, REQ_CAMERA);
+            reply("Camera khol raha hoon, Sir. Photo kheecho, main dekh kar bataunga.");
+        } catch (Exception e) {
+            reply("Camera app nahi khula, Sir.");
+        }
+    }
+
+    private void openGallery() {
+        if (geminiKeyMissing()) {
+            reply("Photo samajhne ke liye Gemini chahiye, Sir. Upar Settings me free Gemini API key dalo.");
+            return;
+        }
+        Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
+        intent.setType("image/*");
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        try {
+            startActivityForResult(Intent.createChooser(intent, "Photo chuno"), REQ_GALLERY);
+        } catch (Exception e) {
+            reply("Gallery nahi khuli, Sir.");
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQ_CAMERA && requestCode != REQ_GALLERY) return;
+        if (resultCode != RESULT_OK) {
+            if (pendingCameraUri != null) {
+                try { getContentResolver().delete(pendingCameraUri, null, null); }
+                catch (Exception ignored) { }
+                pendingCameraUri = null;
+            }
+            reply("Photo nahi mili, Sir. Jab chaho dobara bolo \"ye kya hai\".");
+            return;
+        }
+        Bitmap bitmap = null;
+        try {
+            if (requestCode == REQ_CAMERA && pendingCameraUri != null) {
+                bitmap = decodeSampled(pendingCameraUri);
+            } else if (requestCode == REQ_GALLERY && data != null && data.getData() != null) {
+                bitmap = decodeSampled(data.getData());
+            } else if (data != null && data.getExtras() != null) {
+                Object thumb = data.getExtras().get("data");
+                if (thumb instanceof Bitmap) bitmap = (Bitmap) thumb;
+            }
+        } catch (Exception ignored) { }
+        pendingCameraUri = null;
+        if (bitmap == null) {
+            reply("Photo padh nahi paya, Sir. Dobara try karo.");
+            return;
+        }
+        askGeminiVision(bitmap);
+    }
+
+    /** Decode an image Uri downsampled so the long side is at most ~1024px. */
+    private Bitmap decodeSampled(Uri uri) throws Exception {
+        BitmapFactory.Options bounds = new BitmapFactory.Options();
+        bounds.inJustDecodeBounds = true;
+        try (InputStream in = getContentResolver().openInputStream(uri)) {
+            BitmapFactory.decodeStream(in, null, bounds);
+        }
+        int sample = 1;
+        int w = bounds.outWidth, h = bounds.outHeight;
+        while (w / (sample * 2) >= 1024 || h / (sample * 2) >= 1024) sample *= 2;
+        BitmapFactory.Options opts = new BitmapFactory.Options();
+        opts.inSampleSize = sample;
+        try (InputStream in = getContentResolver().openInputStream(uri)) {
+            return BitmapFactory.decodeStream(in, null, opts);
+        }
+    }
+
+    private void askGeminiVision(Bitmap bitmap) {
+        String key = store.getApiKey();
+        if (key == null || key.isEmpty()) {
+            reply("Photo samajhne ke liye Gemini chahiye, Sir. Settings me free Gemini API key dalo.");
+            return;
+        }
+        setHudState(HudRingView.State.THINKING);
+        addLog("JARVIS", "Photo dekh raha hoon, Sir...");
+        new Thread(() -> {
+            try {
+                Bitmap scaled = scaleToMax(bitmap, 1024);
+                ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                scaled.compress(Bitmap.CompressFormat.JPEG, 85, baos);
+                String base64 = android.util.Base64.encodeToString(
+                        baos.toByteArray(), android.util.Base64.NO_WRAP);
+                String prompt = "Is photo me kya hai? Hinglish me short aur saaf batao. "
+                        + "Agar photo me text likha hai to wo bhi padh kar batao.";
+                GeminiClient.askVision(this, key, base64, "image/jpeg", prompt,
+                        new GeminiClient.Callback() {
+                            @Override public void onResult(String text) {
+                                runOnUiThread(() -> reply(text));
+                            }
+                            @Override public void onError(String message) {
+                                runOnUiThread(() -> {
+                                    setHudState(HudRingView.State.IDLE);
+                                    reply("Photo samajh nahi aayi, Sir. " + message);
+                                });
+                            }
+                        });
+            } catch (Exception e) {
+                runOnUiThread(() -> {
+                    setHudState(HudRingView.State.IDLE);
+                    reply("Photo taiyaar nahi ho payi, Sir. Dobara try karo.");
+                });
+            }
+        }).start();
+    }
+
+    private Bitmap scaleToMax(Bitmap bitmap, int maxSide) {
+        int w = bitmap.getWidth(), h = bitmap.getHeight();
+        int longest = Math.max(w, h);
+        if (longest <= maxSide) return bitmap;
+        float scale = (float) maxSide / longest;
+        return Bitmap.createScaledBitmap(bitmap,
+                Math.max(1, Math.round(w * scale)),
+                Math.max(1, Math.round(h * scale)), true);
+    }
+
+    // ---------------- Reminder (notification wala) ----------------
+
+    private void setReminder(String cmd, String s) {
+        String t = s.trim();
+        Calendar when = Calendar.getInstance();
+        boolean relative = false;
+
+        Matcher rel = Pattern.compile(
+                "(\\d+)\\s*(minute|min|ghante|ghanta|ghanton|hour|hours|hr)\\s*baad")
+                .matcher(t);
+        if (rel.find()) {
+            int amount = Integer.parseInt(rel.group(1));
+            String unit = rel.group(2);
+            if (unit.startsWith("ghant") || unit.startsWith("hour") || unit.equals("hr")) {
+                when.add(Calendar.HOUR_OF_DAY, amount);
+            } else {
+                when.add(Calendar.MINUTE, amount);
+            }
+            relative = true;
+        } else if (t.contains("aadha ghanta") || t.contains("aadhe ghante")) {
+            when.add(Calendar.MINUTE, 30);
+            relative = true;
+        } else if (has(t, "ek ghante baad", "ek ghanta baad")) {
+            when.add(Calendar.HOUR_OF_DAY, 1);
+            relative = true;
+        }
+
+        boolean movedToTomorrow = false;
+        if (!relative) {
+            Matcher m = Pattern.compile("(\\d{1,2})(?:[:.](\\d{2}))?\\s*(baje|am|pm)?")
+                    .matcher(t);
+            int hour = -1, minute = 0;
+            while (m.find()) {
+                int h = Integer.parseInt(m.group(1));
+                if (h >= 0 && h <= 23) {
+                    hour = h;
+                    minute = m.group(2) != null ? Integer.parseInt(m.group(2)) : 0;
+                    break;
+                }
+            }
+            if (hour < 0) {
+                reply("Kab yaad dilau, Sir? Bolo jaise \"kal subah 7 baje yaad dilana dawai leni hai\" "
+                        + "ya \"30 minute baad yaad dilana\".");
+                return;
+            }
+            if (has(t, "shaam", "sham", "dopahar", "pm") && hour < 12) hour += 12;
+            if (t.contains("raat")) {
+                if (hour == 12) hour = 0;
+                else if (hour < 12) hour += 12;
+            }
+            if (has(t, "subah", "am") && hour == 12) hour = 0;
+            when.set(Calendar.HOUR_OF_DAY, hour);
+            when.set(Calendar.MINUTE, minute);
+            when.set(Calendar.SECOND, 0);
+            when.set(Calendar.MILLISECOND, 0);
+            if (t.contains("kal")) {
+                when.add(Calendar.DAY_OF_YEAR, 1);
+            } else if (when.getTimeInMillis() <= System.currentTimeMillis()) {
+                when.add(Calendar.DAY_OF_YEAR, 1);
+                movedToTomorrow = true;
+            }
+        }
+
+        String task = extractReminderTask(t);
+        boolean exact = scheduleReminder(when.getTimeInMillis(), task);
+
+        String whenText = new SimpleDateFormat("EEE d MMM, h:mm a", Locale.ENGLISH)
+                .format(when.getTime());
+        reply("Reminder set kar diya, Sir: \"" + task + "\" - " + whenText + " par."
+                + (movedToTomorrow ? " Aaj ka time nikal gaya tha, isliye kal ka lagaya hai." : "")
+                + (exact ? "" : " Exact alarm ki permission nahi hai, isliye reminder thoda late aa sakta hai.")
+                + (Build.VERSION.SDK_INT >= 33
+                        && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                        != PackageManager.PERMISSION_GRANTED
+                        ? " Notification ki permission bhi do, Sir, warna reminder dikhega nahi." : ""));
+    }
+
+    /** Command se time/keyword hata kar bacha hua kaam. */
+    private String extractReminderTask(String t) {
+        String task = t;
+        task = task.replaceAll("\\b(kal|aaj|subah|shaam|sham|raat|dopahar|please|jarvis)\\b", " ");
+        task = task.replaceAll("\\d+\\s*(minute|min|ghante|ghanta|ghanton|hour|hours|hr)\\s*baad", " ");
+        task = task.replaceAll("\\b(aadha ghanta baad|aadhe ghante baad|aadha ghanta|aadhe ghante|ek ghante baad|ek ghanta baad)\\b", " ");
+        task = task.replaceAll("\\d{1,2}([:.]\\d{2})?\\s*(baje|am|pm)?", " ");
+        task = task.replaceAll("\\b(yaad dilana|yaad dila do|yaad dila|reminder lagao|"
+                + "reminder set karo|reminder set|reminder)\\b", " ");
+        task = task.replaceAll("\\s+", " ").trim();
+        if (task.isEmpty()) return "Reminder";
+        return Character.toUpperCase(task.charAt(0)) + task.substring(1);
+    }
+
+    /** @return true if scheduled as an exact alarm. */
+    private boolean scheduleReminder(long triggerAtMillis, String task) {
+        ReminderReceiver.ensureChannel(this);
+        if (Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQ_PERMS);
+        }
+        Intent intent = new Intent(this, ReminderReceiver.class);
+        intent.putExtra(ReminderReceiver.EXTRA_TEXT, task);
+        int requestCode = (int) (triggerAtMillis & 0x7fffffff);
+        PendingIntent pending = PendingIntent.getBroadcast(this, requestCode, intent,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        AlarmManager am = (AlarmManager) getSystemService(ALARM_SERVICE);
+        if (am == null) return false;
+        boolean exactAllowed = Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms();
+        try {
+            if (exactAllowed) {
+                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, pending);
+                return true;
+            } else {
+                // Exact alarm permission nahi hai: inexact fallback,
+                // reminder thoda late aa sakta hai.
+                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, pending);
+            }
+        } catch (SecurityException e) {
+            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, pending);
+        }
+        return false;
+    }
+
     // ---------------- Contacts: call + WhatsApp ----------------
 
     private static class Contact {
@@ -900,20 +1366,46 @@ public class MainActivity extends Activity {
                     + "alarm jaise kaam bina key ke chalenge.");
             return;
         }
-        setStatus("Soch raha hoon...");
-        GeminiClient.ask(this, key, question, new GeminiClient.Callback() {
-            @Override public void onResult(String text) {
-                runOnUiThread(() -> {
-                    setStatus("Online - Gemini connected");
-                    reply(text);
+        setHudState(HudRingView.State.THINKING);
+        final boolean[] firstSentence = {true};
+        GeminiClient.askStreaming(this, key, question, memory.contextForPrompt(),
+                new GeminiClient.StreamCallback() {
+                    @Override public void onSentence(String sentence) {
+                        runOnUiThread(() -> {
+                            if (firstSentence[0]) {
+                                addLog("JARVIS", sentence);
+                            } else {
+                                appendToLastLog(sentence);
+                            }
+                            speakQueued(sentence, firstSentence[0]);
+                            firstSentence[0] = false;
+                            if (!ttsReady) setHudState(HudRingView.State.SPEAKING);
+                        });
+                    }
+                    @Override public void onDone(String fullText) {
+                        runOnUiThread(() -> {
+                            if (firstSentence[0] && fullText != null
+                                    && !fullText.trim().isEmpty()) {
+                                reply(fullText.trim());
+                            } else if (!ttsReady || pendingUtterances == 0) {
+                                setHudState(HudRingView.State.IDLE);
+                            }
+                            // Warna Speaking state utterance listener band karega.
+                        });
+                    }
+                    @Override public void onError(String message) {
+                        runOnUiThread(() -> {
+                            setHudState(HudRingView.State.IDLE);
+                            reply("Jawab nahi aaya, Sir. " + message);
+                        });
+                    }
                 });
-            }
-            @Override public void onError(String message) {
-                runOnUiThread(() -> {
-                    setStatus("Online - Gemini connected");
-                    reply("Jawab nahi aaya, Sir. " + message);
-                });
-            }
-        });
+    }
+
+    /** Streaming jawab ke agle sentence ko last JARVIS log entry me jodo. */
+    private void appendToLastLog(String sentence) {
+        String old = logView.getText().toString();
+        logView.setText(old + " " + sentence);
+        scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
     }
 }
