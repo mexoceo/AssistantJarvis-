@@ -52,6 +52,19 @@ Hinglish samajhta hai, gehri **male** awaaz me bolta hai, sab kuch free hai.
   normal fast MIC mode par aa jata hai.
 - Voice aur tez: bolna band hote hi (~500ms) process, local jawab turant.
 
+## v4.3 — Sirf app ke andar sunna, fast baat-cheet
+
+- Google wala voice popup hamesha ke liye hata diya. MIC dabane par
+  JARVIS app ke andar hi sunega — pehle phone ke andar wala offline
+  recognizer, fail ho to app ke andar hi dusra recognizer. Popup kabhi nahi.
+- MIC ek baar dabao: baat-cheet mode ON. Bolo, turant reply, phir apne
+  aap dobara sunega. Band karne ke liye STOP ya INTERRUPT dabao.
+- Barge-in: JARVIS bol raha ho aur tum beech me bolo, to ruk kar sunega,
+  phir reply karega. MIC dabakar bhi turant roka ja sakta hai.
+- API sirf online kaam par (latest news/score/price/mausam, online search,
+  photo/file samajhna, research). Offline kaam bina API, [OFFLINE] tag ke saath.
+- LIVE VOICE bhi app ke andar hi sunta hai (Gemini Live, online).
+
 ## v4.0 me naya — ULTRON-style command center (phone + PC)
 
 Design ProjectJarvisTech/ULTRON-main ke layout/style se inspired hai

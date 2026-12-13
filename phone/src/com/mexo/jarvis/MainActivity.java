@@ -26,7 +26,12 @@ import android.app.ActivityManager;
 import android.content.SharedPreferences;
 import android.media.AudioAttributes;
 import android.media.AudioFocusRequest;
+import android.media.AudioFormat;
 import android.media.AudioManager;
+import android.media.AudioRecord;
+import android.media.MediaRecorder;
+import android.media.audiofx.AcousticEchoCanceler;
+import android.media.audiofx.NoiseSuppressor;
 import android.media.MediaPlayer;
 import android.net.ConnectivityManager;
 import android.net.NetworkCapabilities;
@@ -89,7 +94,6 @@ public class MainActivity extends Activity {
 
     private static final int REQ_PERMS = 1001;
     private static final int REQ_MIC = 1002;
-    private static final int REQ_SPEECH_FALLBACK = 2004;
     private static final int REQ_CAMERA = 2001;
     private static final int REQ_GALLERY = 2002;
     private static final int REQ_FILE = 2003;
@@ -118,6 +122,13 @@ public class MainActivity extends Activity {
     private String lastUserText = "";
     private String pendingFileQuestion = null;
     private boolean continuousListening = false;
+    // v4.3: conversation mode — MIC ek baar dabao, phir bolna-sunna
+    // apne aap chalta rahega. Bolte time user bole to barge-in.
+    private boolean conversationMode = false;
+    private volatile boolean bargeInRunning = false;
+    private AudioRecord bargeInRecorder = null;
+    private boolean micOnDevice = false;
+    private boolean micTriedOnDevice = false;
     private final Handler uiHandler = new Handler(Looper.getMainLooper());
     private final Runnable clockTick = new Runnable() {
         @Override public void run() {
@@ -130,7 +141,7 @@ public class MainActivity extends Activity {
     private boolean ttsReady = false;
     private SpeechRecognizer recognizer;
     private boolean listening = false;
-    // v4.2 mic fix state
+    // v4.3 in-app fast mic state
     private boolean pendingMicStart = false;
     private boolean pendingLiveStart = false;
     private boolean micTestMode = false;
@@ -298,7 +309,7 @@ public class MainActivity extends Activity {
         title.setLetterSpacing(0.28f);
         titleBox.addView(title);
         TextView subtitle = new TextView(this);
-        subtitle.setText("v4.2 · PERSONAL AI SYSTEM · Created by Mexo");
+        subtitle.setText("v4.3 · PERSONAL AI SYSTEM · Created by Mexo");
         subtitle.setTextColor(MUTED);
         subtitle.setTextSize(10);
         subtitle.setTypeface(Typeface.MONOSPACE);
@@ -684,7 +695,7 @@ public class MainActivity extends Activity {
         footerView.setText("ENGINE " + engine + "  ·  MIC "
                 + (liveVoice != null && liveVoice.isRunning() ? "LIVE"
                 : listening ? "ACTIVE" : "READY")
-                + "  ·  JARVIS v4.2 · Created by Mexo");
+                + "  ·  JARVIS v4.3 · Created by Mexo");
     }
 
     private String networkLabel() {
@@ -995,7 +1006,7 @@ public class MainActivity extends Activity {
         box.addView(micTest);
 
         TextView aboutNote = new TextView(this);
-        aboutNote.setText("\nAbout\nJARVIS v4.2 — Created by Mexo.\n"
+        aboutNote.setText("\nAbout\nJARVIS v4.3 — Created by Mexo.\n"
                 + "Mujhe Mexo ne banaya hai, Sir. Main Mexo ka personal JARVIS hu.");
         aboutNote.setTextSize(13);
         aboutNote.setPadding(0, dp(10), 0, dp(4));
@@ -1290,15 +1301,113 @@ public class MainActivity extends Activity {
     private void utteranceFinished() {
         runOnUiThread(() -> {
             if (pendingUtterances > 0) pendingUtterances--;
-            if (pendingUtterances == 0 && !listening
-                    && hudState == HudRingView.State.SPEAKING) {
-                setHudState(HudRingView.State.IDLE);
+            if (pendingUtterances == 0) {
+                stopBargeInMonitor();
+                if (!listening && hudState == HudRingView.State.SPEAKING) {
+                    setHudState(HudRingView.State.IDLE);
+                }
+                // Baat-cheet mode: jawab khatam, turant dobara suno.
+                if (conversationMode && !listening && !micTestMode
+                        && (liveVoice == null || !liveVoice.isRunning())) {
+                    uiHandler.postDelayed(() -> {
+                        if (conversationMode && !listening) startListening(false);
+                    }, 250);
+                }
             }
         });
     }
 
+    /**
+     * Barge-in monitor: JARVIS bol raha ho aur user beech me bole,
+     * to awaaz pakad kar turant ruk jao aur sunna shuru karo.
+     * Echo canceller ke saath taaki apni awaaz par na ruke.
+     */
+    private void startBargeInMonitor() {
+        if (!conversationMode || bargeInRunning) return;
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+                != PackageManager.PERMISSION_GRANTED) return;
+        bargeInRunning = true;
+        new Thread(() -> {
+            AudioRecord rec = null;
+            AcousticEchoCanceler aec = null;
+            NoiseSuppressor ns = null;
+            try {
+                int minBuf = AudioRecord.getMinBufferSize(16000,
+                        AudioFormat.CHANNEL_IN_MONO,
+                        AudioFormat.ENCODING_PCM_16BIT);
+                rec = new AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+                        16000, AudioFormat.CHANNEL_IN_MONO,
+                        AudioFormat.ENCODING_PCM_16BIT,
+                        Math.max(minBuf * 2, 16384));
+                if (rec.getState() != AudioRecord.STATE_INITIALIZED) return;
+                bargeInRecorder = rec;
+                try {
+                    if (AcousticEchoCanceler.isAvailable()) {
+                        aec = AcousticEchoCanceler.create(rec.getAudioSessionId());
+                        if (aec != null) aec.setEnabled(true);
+                    }
+                    if (NoiseSuppressor.isAvailable()) {
+                        ns = NoiseSuppressor.create(rec.getAudioSessionId());
+                        if (ns != null) ns.setEnabled(true);
+                    }
+                } catch (Exception ignored) { }
+                rec.startRecording();
+                byte[] buf = new byte[3200]; // 100 ms
+                long startedAt = System.currentTimeMillis();
+                int loudFrames = 0;
+                while (bargeInRunning && conversationMode) {
+                    int read = rec.read(buf, 0, buf.length);
+                    if (read <= 0) continue;
+                    // Pehle 800 ms apni awaaz ka echo ignore karo.
+                    if (System.currentTimeMillis() - startedAt < 800) continue;
+                    double level = pcmLevel(buf, read);
+                    if (level > 0.42) {
+                        loudFrames++;
+                    } else {
+                        loudFrames = 0;
+                    }
+                    // Lagatar ~300 ms tez awaaz = user beech me bola.
+                    if (loudFrames >= 3) {
+                        bargeInRunning = false;
+                        runOnUiThread(() -> {
+                            stopSpeaking();
+                            statusView.setText("Ruk gaya Sir, sun raha hoon 🎤");
+                            startListening(false);
+                        });
+                        break;
+                    }
+                }
+            } catch (Exception ignored) {
+            } finally {
+                bargeInRunning = false;
+                try { if (rec != null) { rec.stop(); rec.release(); } }
+                catch (Exception ignored) { }
+                try { if (aec != null) aec.release(); } catch (Exception ignored) { }
+                try { if (ns != null) ns.release(); } catch (Exception ignored) { }
+                if (bargeInRecorder == rec) bargeInRecorder = null;
+            }
+        }, "jarvis-barge-in").start();
+    }
+
+    private void stopBargeInMonitor() {
+        bargeInRunning = false;
+    }
+
+    private double pcmLevel(byte[] pcm, int length) {
+        long sum = 0;
+        int samples = length / 2;
+        if (samples == 0) return 0;
+        for (int i = 0; i + 1 < length; i += 2) {
+            int sample = (pcm[i] & 0xff) | (pcm[i + 1] << 8);
+            sum += (long) sample * sample;
+        }
+        double rms = Math.sqrt(sum / (double) samples) / 32768.0;
+        return Math.min(1.0, rms * 3.0);
+    }
+
     /** Barge-in: stop any speech immediately (mic tap / new command). */
     private void stopSpeaking() {
+        stopBargeInMonitor();
         if (tts != null) tts.stop();
         if (higgsPlayer != null) {
             try { higgsPlayer.stop(); } catch (Exception ignored) { }
@@ -1309,6 +1418,7 @@ public class MainActivity extends Activity {
     }
 
     private void interruptAll() {
+        conversationMode = false;
         stopSpeaking();
         continuousListening = false;
         if (recognizer != null && listening) {
@@ -1374,6 +1484,7 @@ public class MainActivity extends Activity {
             pendingUtterances = 1;
             tts.speak(clean, TextToSpeech.QUEUE_FLUSH, null,
                     "jarvis-" + (++utteranceSeq));
+            startBargeInMonitor();
         }
     }
 
@@ -1409,11 +1520,13 @@ public class MainActivity extends Activity {
             tts.speak(clean,
                     first ? TextToSpeech.QUEUE_FLUSH : TextToSpeech.QUEUE_ADD,
                     null, "jarvis-" + (++utteranceSeq));
+            startBargeInMonitor();
         }
     }
 
     private void toggleListening() {
         if (listening) {
+            conversationMode = false;
             continuousListening = false;
             if (recognizer != null) {
                 try { recognizer.stopListening(); } catch (Exception ignored) { }
@@ -1422,11 +1535,14 @@ public class MainActivity extends Activity {
             statusView.setText("Ready");
             return;
         }
+        // MIC dabana = baat-cheet mode ON. Bol raha ho to turant ruk kar suno.
+        conversationMode = true;
+        stopSpeaking();
         startListening(false);
     }
 
     /**
-     * v4.2 mic fix. Purani dikkat: silence timeout 400-500ms bahut chhota tha
+     * v4.3 in-app fast mic. Purani dikkat: silence timeout 400-500ms bahut chhota tha
      * (bolne se pehle hi band), permission milne par sunna dobara shuru nahi
      * hota tha, aur hi-IN fail ho to koi fallback nahi tha.
      */
@@ -1439,13 +1555,17 @@ public class MainActivity extends Activity {
             statusView.setText("Mic permission maang raha hoon...");
             return;
         }
-        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-            // Recognizer service hi nahi hai: Google voice screen fallback.
-            addLog("JARVIS", "Is phone me voice recognizer service nahi mili, Sir. "
-                    + "Google voice screen khol raha hoon.");
-            launchSpeechFallback();
+        boolean onDeviceAvailable = Build.VERSION.SDK_INT >= 31
+                && SpeechRecognizer.isOnDeviceRecognitionAvailable(this);
+        if (!onDeviceAvailable && !SpeechRecognizer.isRecognitionAvailable(this)) {
+            // Google wala popup kabhi nahi khulega — app ke andar hi batao.
+            conversationMode = false;
+            routeTag = "[OFFLINE]";
+            reply("Is phone me app ke andar sunne wala recognizer nahi mila, Sir. "
+                    + "Neeche type karke command do, offline kaam bina API chalega.");
             return;
         }
+        micTriedOnDevice = false;
         stopSpeaking();
         requestMicAudioFocus();
         micRetryUsed = false;
@@ -1498,16 +1618,27 @@ public class MainActivity extends Activity {
         heardSpeech = false;
         lastPartial = "";
         final String lang = currentMicLang();
+        micOnDevice = false;
         try {
-            recognizer = SpeechRecognizer.createSpeechRecognizer(this);
+            // Pehle phone ke andar wala recognizer: tez, offline, koi popup nahi.
+            if (!micTriedOnDevice && Build.VERSION.SDK_INT >= 31
+                    && SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) {
+                recognizer = SpeechRecognizer.createOnDeviceSpeechRecognizer(this);
+                micOnDevice = recognizer != null;
+                micTriedOnDevice = true;
+            }
+            if (recognizer == null) {
+                recognizer = SpeechRecognizer.createSpeechRecognizer(this);
+            }
         } catch (Exception e) {
             recognizer = null;
         }
         if (recognizer == null) {
             stopUiListening();
-            addLog("JARVIS", "Voice recognizer start nahi hua, Sir. "
-                    + "Google voice screen khol raha hoon.");
-            launchSpeechFallback();
+            conversationMode = false;
+            routeTag = "[OFFLINE]";
+            reply("App ke andar mic start nahi hua, Sir. MIC dobara dabao "
+                    + "ya neeche type karo. Google wala popup nahi khulega.");
             return;
         }
         recognizer.setRecognitionListener(new RecognitionListener() {
@@ -1573,10 +1704,13 @@ public class MainActivity extends Activity {
         intent.putExtra(RecognizerIntent.EXTRA_ONLY_RETURN_LANGUAGE_PREFERENCE, false);
         intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3);
         intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
-        // EXTRA_PREFER_OFFLINE bilkul nahi: offline pack na ho to sunta hi nahi.
-        // Silence timeout ab saans lene layak hai (pehle 400-500ms tha).
-        intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1400);
-        intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1000);
+        if (micOnDevice) {
+            // Phone ke andar hi sunega — internet/API bilkul nahi.
+            intent.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true);
+        }
+        // Tez reply: bolna rukte hi ~0.9s me jawab shuru.
+        intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 900);
+        intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 650);
         intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 0);
         intent.putExtra(RecognizerIntent.EXTRA_PROMPT, "Bolo Sir, sun raha hoon");
         // UI turant Listening dikhaye, onReady ka intezaar nahi.
@@ -1588,8 +1722,17 @@ public class MainActivity extends Activity {
             recognizer.startListening(intent);
         } catch (Exception e) {
             stopUiListening();
-            addLog("JARVIS", "Mic start nahi hua, Sir. Google voice screen khol raha hoon.");
-            launchSpeechFallback();
+            if (micOnDevice) {
+                // On-device fail: app ke andar wale dusre recognizer se retry.
+                micOnDevice = false;
+                uiHandler.postDelayed(() -> {
+                    if (!isFinishing()) beginRecognize();
+                }, 300);
+                return;
+            }
+            conversationMode = false;
+            routeTag = "[OFFLINE]";
+            reply("Mic start nahi hua, Sir. MIC dobara dabao ya type karo.");
             return;
         }
         if (micTestMode) {
@@ -1603,6 +1746,16 @@ public class MainActivity extends Activity {
     }
 
     private void handleMicError(int error, String lang) {
+        // On-device recognizer fail ho to app ke andar hi dusra recognizer.
+        // Google wala popup kabhi nahi khulega.
+        if (micOnDevice && !MicSupport.isPermissionError(error)) {
+            micOnDevice = false;
+            statusView.setText("App ke andar dobara sun raha hoon 🎤");
+            uiHandler.postDelayed(() -> {
+                if (!isFinishing()) beginRecognize();
+            }, 300);
+            return;
+        }
         // Language fail: agli language se apne aap retry.
         if (MicSupport.isLanguageError(error)
                 && micLangIndex + 1 < micLangChain.size()) {
@@ -1614,7 +1767,19 @@ public class MainActivity extends Activity {
             }, 350);
             return;
         }
-        // Continuous mode me chuppi par dobara suno (pehle jaisa).
+        // Baat-cheet mode me chuppi par dobara suno, popup kabhi nahi.
+        if ((continuousListening || conversationMode)
+                && (error == SpeechRecognizer.ERROR_NO_MATCH
+                || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT)
+                && !heardSpeech) {
+            stopUiListening();
+            uiHandler.postDelayed(() -> {
+                if ((continuousListening || conversationMode) && !listening) {
+                    startListening(false);
+                }
+            }, 500);
+            return;
+        }
         if (continuousListening
                 && (error == SpeechRecognizer.ERROR_NO_MATCH
                 || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT)) {
@@ -1648,29 +1813,21 @@ public class MainActivity extends Activity {
             return;
         }
         if (MicSupport.needsFallbackScreen(error)) {
-            addLog("JARVIS", MicSupport.errorMessage(error)
-                    + " Google voice screen khol raha hoon.");
-            launchSpeechFallback();
+            // Popup nahi: app ke andar hi ek aur try, phir saaf batao.
+            if (!micRetryUsed) {
+                micRetryUsed = true;
+                statusView.setText("App ke andar dobara sun raha hoon 🎤");
+                uiHandler.postDelayed(() -> {
+                    if (!isFinishing()) beginRecognize();
+                }, 500);
+                return;
+            }
+            conversationMode = false;
+            reply(MicSupport.errorMessage(error)
+                    + " Neeche type karke bhi command de sakte ho, Sir.");
             return;
         }
         reply(MicSupport.errorMessage(error));
-    }
-
-    /** Google ki apni voice input screen — recognizer fail ho tab bhi sun sake. */
-    private void launchSpeechFallback() {
-        try {
-            Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
-            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-                    RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
-            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE,
-                    prefs().getString("mic_lang", "hi-IN"));
-            intent.putExtra(RecognizerIntent.EXTRA_PROMPT, "Bolo Sir, sun raha hoon");
-            intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1);
-            startActivityForResult(intent, REQ_SPEECH_FALLBACK);
-        } catch (Exception e) {
-            reply("Is phone me voice input available nahi hai, Sir. "
-                    + "Google app install/update karke dekho, ya neeche type karo.");
-        }
     }
 
     private void showMicTestResult(String heard, String lang) {
@@ -1709,6 +1866,8 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         uiHandler.removeCallbacks(clockTick);
+        conversationMode = false;
+        stopBargeInMonitor();
         continuousListening = false;
         if (liveVoice != null) liveVoice.stop();
         if (remoteDashboard != null) remoteDashboard.stop();
@@ -2340,26 +2499,6 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == REQ_SPEECH_FALLBACK) {
-            String heard = null;
-            if (resultCode == RESULT_OK && data != null) {
-                ArrayList<String> list = data.getStringArrayListExtra(
-                        RecognizerIntent.EXTRA_RESULTS);
-                if (list != null && !list.isEmpty()) heard = list.get(0).trim();
-            }
-            boolean test = micTestMode;
-            micTestMode = false;
-            if (heard == null || heard.isEmpty()) {
-                if (test) showMicTestResult(null,
-                        prefs().getString("mic_lang", "hi-IN"));
-                else reply("Kuch suna nahi, Sir. MIC dobara dabao.");
-            } else if (test) {
-                showMicTestResult(heard, prefs().getString("mic_lang", "hi-IN"));
-            } else {
-                handleCommand(heard);
-            }
-            return;
-        }
         if (requestCode == REQ_FILE) {
             if (resultCode == RESULT_OK && data != null && data.getData() != null) {
                 try {

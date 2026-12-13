@@ -48,7 +48,7 @@ public final class MicSupport {
         return error == ERR_INSUFFICIENT_PERMISSIONS;
     }
 
-    /** Recognizer hi kaam nahi kar raha — Google voice screen fallback. */
+    /** Recognizer atak gaya — app ke andar hi retry, popup kabhi nahi. */
     public static boolean needsFallbackScreen(int error) {
         return error == ERR_CLIENT || error == ERR_SERVER_DISCONNECTED;
     }
@@ -63,7 +63,7 @@ public final class MicSupport {
                 return "Mic se awaaz nahi aayi, Sir. Headset/Bluetooth laga ho to hata kar phone ke mic se bolo.";
             case ERR_SERVER:
             case ERR_SERVER_DISCONNECTED:
-                return "Google voice server jawab nahi de raha, Sir. Thodi der baad MIC dabao.";
+                return "Voice recognizer jawab nahi de raha, Sir. Thodi der baad MIC dabao.";
             case ERR_CLIENT:
                 return "Voice recognizer atak gaya, Sir. Dobara try kar raha hoon.";
             case ERR_SPEECH_TIMEOUT:
