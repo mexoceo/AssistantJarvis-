@@ -32,6 +32,8 @@ def load_pc(name, here):
     sys.modules[name] = pc
     spec.loader.exec_module(pc)
     pc.HERE = Path(here)
+    # v7: ye purane tests male memory.json par hain
+    (Path(here) / "config.json").write_text('{"character": "male"}', encoding="utf-8")
     pc._activate_memory_session()
     pc.api_calls = {"n": 0}
     for fn in ("ask_ai", "ask_search", "ask_gemini"):

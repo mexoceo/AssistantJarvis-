@@ -1,4 +1,4 @@
-# JARVIS v6.0 — Test Report
+# JARVIS v7.0 — Test Report
 
 Mexo ki shart: pehle proper test, phir APK. Ye report wahi hai.
 
@@ -11,7 +11,9 @@ Mexo ki shart: pehle proper test, phir APK. Ye report wahi hai.
 | PC v5 (regression) | 42 | 0 |
 | PC v6 (naye features) | 61 | 0 |
 | PC memory khaas | 57 | 0 |
-| **Kul** | **304** | **0** |
+| Java v7 (dual character) | 21 | 0 |
+| PC v7 (dual character) | 19 | 0 |
+| **Kul** | **344** | **0** |
 
 Chalao: `bash tests/run_tests.sh`
 
@@ -70,3 +72,17 @@ par confirm hoga:
 - Telegram bot channel post asal token ke saath
 - Instagram/YouTube auto-post official API bina nahi hota — schedule
   par caption copy + app khulta hai, Post tap Mexo ka (jhootha vaada nahi)
+
+
+## v7 dual character test
+- Female first default, naam Love, switch parse (Jarvis/Love/toggle),
+  care replies (thak gaya/udaas/bukhar/good night) [OFFLINE].
+- Alag memory asal file par: female yaad male me nahi, male yaad
+  female me nahi, switch ke baad dono ki yaad barkarar.
+- Ankit naam grep: phone/PC code me kahin nahi.
+- Zip audit: Mark-LIV-main, 59 Python files, syntax error 0,
+  config me Gemini key khaali/placeholder thi (use nahi hui),
+  Ankit naam 21 files me tha — apne code me sab Mexo hai.
+- Demo video v7: pehla scene Love holographic look + switch scene,
+  68 sec. Demo hai, asal recording nahi (emulator/device nahi tha).
+- Asal mic/female voice/asli look Mexo ke phone par confirm hoga.

@@ -37,7 +37,12 @@ public class MemoryStore {
     private final SharedPreferences prefs;
 
     public MemoryStore(Context ctx) {
-        prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        this(ctx, PREFS);
+    }
+
+    /** Alag character ki alag memory file (male/female). */
+    public MemoryStore(Context ctx, String prefsName) {
+        prefs = ctx.getSharedPreferences(prefsName, Context.MODE_PRIVATE);
     }
 
     // ---------------- Facts ----------------

@@ -132,6 +132,15 @@ public class MainActivity extends Activity {
     private String pendingScreenAction = null; // look / screenshot
     private String pendingScreenFolder = null;
     private HudRingView hudRing;
+    private FemaleAvatarView femaleAvatar;
+    private TextView titleView;
+    private TextView subtitleView;
+    private TextView taglineView;
+    private Button characterButton;
+    private LinearLayout terminateRow;
+    private LinearLayout lookToggleRow;
+    private MemoryStore maleMemory;
+    private MemoryStore femaleMemory;
     private TextView clockView;
     private TextView dateView;
     private TextView stateChip;
@@ -208,7 +217,9 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         store = new SecureStore(this);
-        memory = new MemoryStore(this);
+        maleMemory = new MemoryStore(this);
+        femaleMemory = new MemoryStore(this, "jarvis_memory_female");
+        memory = isFemaleCharacter() ? femaleMemory : maleMemory;
         center = new CommandCenterStore(this);
         v6Store = new V6Store(this);
         ReminderReceiver.ensureChannel(this);
@@ -216,7 +227,7 @@ public class MainActivity extends Activity {
         initTts();
         if (store.hasApiKey()) GeminiClient.warmUp(store.getApiKey());
         requestNeededPermissions();
-        addLog("JARVIS", "Ready, Sir. MIC dabao, LIVE voice chalu karo, ya neeche command likho. "
+        addLog(characterDisplayName(), DualCharacter.greeting(character(), femaleName()) + " MIC dabao ya command likho. "
                 + (store.hasApiKey()
                 ? "Gemini connected hai."
                 : "Sawaal-jawab ke liye Settings me free Gemini API key dalo."));
@@ -332,6 +343,7 @@ public class MainActivity extends Activity {
         titleBox.setLayoutParams(new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         TextView title = new TextView(this);
+        titleView = title;
         title.setText("ULTRON");
         title.setTextColor(Color.parseColor("#F2F2F4"));
         title.setTextSize(26);
@@ -339,7 +351,8 @@ public class MainActivity extends Activity {
         title.setLetterSpacing(0.28f);
         titleBox.addView(title);
         TextView subtitle = new TextView(this);
-        subtitle.setText("v6.0 · JARVIS SYSTEM · Created by Mexo");
+        subtitleView = subtitle;
+        subtitle.setText("v7.0 · DUAL CHARACTER · Created by Mexo");
         subtitle.setTextColor(MUTED);
         subtitle.setTextSize(10);
         subtitle.setTypeface(Typeface.MONOSPACE);
@@ -401,14 +414,22 @@ public class MainActivity extends Activity {
         statusView.setPadding(0, dp(6), 0, 0);
         root.addView(statusView);
 
-        // Centre HUD: reactor / robotic face + waveform.
+        // Centre HUD: male reactor/face ya female avatar (v7 dual).
+        android.widget.FrameLayout hudBox = new android.widget.FrameLayout(this);
+        LinearLayout.LayoutParams hudBoxLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(320));
+        hudBoxLp.topMargin = dp(8);
+        hudBox.setLayoutParams(hudBoxLp);
         hudRing = new HudRingView(this);
         hudRing.setFaceMode(prefs().getBoolean("hud_face", true));
         hudRing.setAccentColor(accentColor());
-        LinearLayout.LayoutParams hudLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(320));
-        hudLp.topMargin = dp(8);
-        hudRing.setLayoutParams(hudLp);
+        hudRing.setLayoutParams(new android.widget.FrameLayout.LayoutParams(
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT));
+        femaleAvatar = new FemaleAvatarView(this);
+        femaleAvatar.setLayoutParams(new android.widget.FrameLayout.LayoutParams(
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT));
         hudRing.setOnClickListener(v -> {
             boolean face = !hudRing.isFaceMode();
             hudRing.setFaceMode(face);
@@ -416,9 +437,90 @@ public class MainActivity extends Activity {
             Toast.makeText(this, face ? "Avatar face" : "Reactor core",
                     Toast.LENGTH_SHORT).show();
         });
-        root.addView(hudRing);
+        hudBox.addView(hudRing);
+        hudBox.addView(femaleAvatar);
+        root.addView(hudBox);
+        characterButton = hudButton("", true);
+        LinearLayout.LayoutParams charLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        charLp.topMargin = dp(8);
+        characterButton.setLayoutParams(charLp);
+        characterButton.setOnClickListener(v -> switchCharacter(
+                isFemaleCharacter() ? DualCharacter.MALE : DualCharacter.FEMALE, true));
+        root.addView(characterButton);
+        // Reel jaisa: upar new/classic toggle, neeche TERMINATE + gol mic
+        lookToggleRow = new LinearLayout(this);
+        lookToggleRow.setOrientation(LinearLayout.HORIZONTAL);
+        lookToggleRow.setGravity(Gravity.CENTER);
+        lookToggleRow.setPadding(0, dp(8), 0, 0);
+        Button newLook = hudButton("\u25cf new", false);
+        newLook.setOnClickListener(v -> {
+            prefs().edit().putString("female_look", "new").apply();
+            applyCharacterUi();
+        });
+        lookToggleRow.addView(newLook);
+        Button classicLook = hudButton("\u25cb classic", false);
+        LinearLayout.LayoutParams clLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        clLp.leftMargin = dp(8);
+        classicLook.setLayoutParams(clLp);
+        classicLook.setOnClickListener(v -> {
+            prefs().edit().putString("female_look", "classic").apply();
+            applyCharacterUi();
+        });
+        lookToggleRow.addView(classicLook);
+        Button gear = hudButton("\u2699", false);
+        LinearLayout.LayoutParams gearLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        gearLp.leftMargin = dp(8);
+        gear.setLayoutParams(gearLp);
+        gear.setOnClickListener(v -> showSettings());
+        lookToggleRow.addView(gear);
+        root.addView(lookToggleRow);
+        terminateRow = new LinearLayout(this);
+        terminateRow.setOrientation(LinearLayout.HORIZONTAL);
+        terminateRow.setGravity(Gravity.CENTER_VERTICAL);
+        terminateRow.setPadding(0, dp(10), 0, 0);
+        Button terminate = new Button(this);
+        terminate.setText("TERMINATE");
+        terminate.setTextSize(17);
+        terminate.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        terminate.setLetterSpacing(0.22f);
+        terminate.setTextColor(Color.parseColor("#FF8FA3"));
+        GradientDrawable termBg = new GradientDrawable();
+        termBg.setColor(Color.parseColor("#1A0508"));
+        termBg.setCornerRadius(dp(6));
+        termBg.setStroke(dp(2), Color.parseColor("#FF2638"));
+        terminate.setBackground(termBg);
+        terminate.setMinHeight(dp(52));
+        terminate.setLayoutParams(new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        terminate.setOnClickListener(v -> {
+            interruptAll();
+            addLog(characterDisplayName(),
+                    "Theek hai Mexo, baat-cheet band kar di. Jab bulaoge, main aa jaungi.");
+        });
+        terminateRow.addView(terminate);
+        Button roundMic = new Button(this);
+        roundMic.setText("\uD83C\uDFA4");
+        roundMic.setTextSize(20);
+        GradientDrawable micBg = new GradientDrawable();
+        micBg.setShape(GradientDrawable.OVAL);
+        micBg.setColor(Color.parseColor("#06222E"));
+        micBg.setStroke(dp(2), Color.parseColor("#40E0FF"));
+        roundMic.setBackground(micBg);
+        LinearLayout.LayoutParams micLp = new LinearLayout.LayoutParams(dp(56), dp(56));
+        micLp.leftMargin = dp(12);
+        roundMic.setLayoutParams(micLp);
+        roundMic.setOnClickListener(v -> toggleListening());
+        terminateRow.addView(roundMic);
+        root.addView(terminateRow);
 
         TextView tagline = new TextView(this);
+        taglineView = tagline;
         tagline.setText("\u201CThere are no strings on me.\u201D");
         tagline.setTextColor(MUTED);
         tagline.setTextSize(12);
@@ -427,7 +529,8 @@ public class MainActivity extends Activity {
         tagline.setPadding(0, dp(4), 0, 0);
         root.addView(tagline);
 
-        systemButton = hudButton(systemOn() ? "■ SYSTEM OFF KARO" : "● SYSTEM ON — HEY ULTRON", true);
+        applyCharacterUi();
+        systemButton = hudButton(systemOn() ? "■ SYSTEM OFF KARO" : (isFemaleCharacter() ? "● SYSTEM ON — HEY LOVE" : "● SYSTEM ON — HEY ULTRON"), true);
         LinearLayout.LayoutParams sysLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -813,6 +916,7 @@ public class MainActivity extends Activity {
         hudState = state;
         runOnUiThread(() -> {
             if (hudRing != null) hudRing.setState(state);
+            if (femaleAvatar != null) femaleAvatar.setState(state);
             String label;
             switch (state) {
                 case LISTENING: label = "Listening"; break;
@@ -838,8 +942,8 @@ public class MainActivity extends Activity {
 
     private void reply(String text) {
         lastAnswer = text;
-        addLog("JARVIS", text + "  " + routeTag);
-        if (autoMemoryOn()) memory.addConversation("JARVIS", text);
+        addLog(characterDisplayName(), text + "  " + routeTag);
+        if (autoMemoryOn()) memory.addConversation(characterDisplayName(), text);
         speak(text);
         if (!ttsReady) setHudState(HudRingView.State.IDLE);
     }
@@ -852,6 +956,95 @@ public class MainActivity extends Activity {
     private boolean googleSearchOn() {
         return getSharedPreferences("jarvis_prefs", MODE_PRIVATE)
                 .getBoolean("google_search_answer", true);
+    }
+
+
+    // ---------------- v7 Dual Character ----------------
+    private String character() {
+        return DualCharacter.normalize(prefs().getString("character", DualCharacter.FEMALE));
+    }
+    private boolean isFemaleCharacter() { return DualCharacter.isFemale(character()); }
+    private String femaleName() {
+        String n = prefs().getString("female_name", DualCharacter.DEFAULT_FEMALE_NAME);
+        return n == null || n.trim().isEmpty() ? DualCharacter.DEFAULT_FEMALE_NAME : n.trim();
+    }
+    private String characterDisplayName() {
+        return DualCharacter.displayName(character(), femaleName());
+    }
+    private void switchCharacter(String target, boolean announce) {
+        prefs().edit().putString("character", DualCharacter.normalize(target)).apply();
+        memory = isFemaleCharacter() ? femaleMemory : maleMemory;
+        applyCharacterUi();
+        selectVoiceForCharacter();
+        applyVoicePreset();
+        if (announce) {
+            routeTag = "[OFFLINE]";
+            reply(DualCharacter.switchReply(character(), femaleName()));
+        }
+    }
+    private void applyCharacterUi() {
+        boolean female = isFemaleCharacter();
+        runOnUiThread(() -> {
+            boolean classic = "classic".equals(prefs().getString("female_look", "new"));
+            if (hudRing != null) hudRing.setVisibility(
+                    (!female || classic) ? View.VISIBLE : View.GONE);
+            if (femaleAvatar != null) {
+                femaleAvatar.setVisibility(
+                        (female && !classic) ? View.VISIBLE : View.GONE);
+                femaleAvatar.setDisplayName(femaleName());
+            }
+            if (terminateRow != null) terminateRow.setVisibility(
+                    female ? View.VISIBLE : View.GONE);
+            if (lookToggleRow != null) lookToggleRow.setVisibility(
+                    female ? View.VISIBLE : View.GONE);
+            if (titleView != null) titleView.setText(female
+                    ? femaleName().toUpperCase(Locale.ROOT) : "ULTRON");
+            if (subtitleView != null) subtitleView.setText(female
+                    ? "v7.0 \u00b7 FEMALE CHARACTER \u00b7 Created by Mexo"
+                    : "v7.0 \u00b7 JARVIS SYSTEM \u00b7 Created by Mexo");
+            if (taglineView != null) taglineView.setText(female
+                    ? "\u201CMain hamesha aapke saath hu, Mexo.\u201D"
+                    : "\u201CThere are no strings on me.\u201D");
+            if (characterButton != null) characterButton.setText(female
+                    ? "\u2642 JARVIS / ULTRON KO BULAO" : "\u2640 " + femaleName().toUpperCase(Locale.ROOT) + " KO BULAO");
+            if (systemButton != null && !systemOn()) systemButton.setText(female
+                    ? "\u25cf SYSTEM ON \u2014 HEY LOVE" : "\u25cf SYSTEM ON \u2014 HEY ULTRON");
+        });
+    }
+    private void selectVoiceForCharacter() {
+        if (isFemaleCharacter()) selectFemaleVoice(); else selectMaleVoice();
+    }
+    private void selectFemaleVoice() {
+        try {
+            if (tts == null || tts.getVoices() == null) return;
+            Voice best = null; int bestScore = -1;
+            for (Voice v : tts.getVoices()) {
+                String name = v.getName() == null ? "" : v.getName().toLowerCase(Locale.ROOT);
+                String feats = v.getFeatures() == null ? ""
+                        : String.join(" ", v.getFeatures()).toLowerCase(Locale.ROOT);
+                String all = name + " " + feats;
+                Locale loc = v.getLocale();
+                String lang = loc == null ? "" : loc.getLanguage();
+                String country = loc == null ? "" : loc.getCountry();
+                int score = 0;
+                if ("hi".equals(lang)) score += 60;
+                else if ("en".equals(lang) && "IN".equals(country)) score += 45;
+                else if ("en".equals(lang)) score += 25;
+                else continue;
+                if (all.contains("female")) score += 80;
+                String[] femaleCodes = {"-x-hic","-x-hia","hi-in-hic","hi-in-hia",
+                        "-x-enc","-x-ena","en-in-enc","en-in-ena","-x-gba","-x-gbc"};
+                for (String code : femaleCodes) if (name.contains(code)) score += 70;
+                if (all.contains("male") && !all.contains("female")) score -= 80;
+                if (score > bestScore) { bestScore = score; best = v; }
+            }
+            if (best != null && bestScore >= 50
+                    && tts.setVoice(best) == TextToSpeech.SUCCESS) return;
+            int r = tts.setLanguage(new Locale("hi", "IN"));
+            if (r == TextToSpeech.LANG_MISSING_DATA || r == TextToSpeech.LANG_NOT_SUPPORTED) {
+                tts.setLanguage(new Locale("en", "IN"));
+            }
+        } catch (Exception ignored) { }
     }
 
     // ---------------- Settings ----------------
@@ -1147,8 +1340,24 @@ public class MainActivity extends Activity {
         tgChannel.setSingleLine(true);
         box.addView(tgChannel);
 
+        TextView charLabel = new TextView(this);
+        charLabel.setText("\nCharacter (v7.0 Dual)\nApp khulte hi female character pehle aati hai. "
+                + "Switch button ya voice se badlo: \"Jarvis ko bulao\" / \"Miss Mexo ko bulao\". "
+                + "Dono ki memory alag hai.");
+        charLabel.setTextSize(13);
+        charLabel.setPadding(0, dp(10), 0, dp(4));
+        box.addView(charLabel);
+        EditText femaleNameInput = new EditText(this);
+        femaleNameInput.setHint("Female character ka naam");
+        femaleNameInput.setText(femaleName());
+        femaleNameInput.setSingleLine(true);
+        box.addView(femaleNameInput);
+        Button charSwitchBtn = smallButton("Character badlo (Male / Female)");
+        charSwitchBtn.setOnClickListener(v -> switchCharacter(
+                isFemaleCharacter() ? DualCharacter.MALE : DualCharacter.FEMALE, true));
+        box.addView(charSwitchBtn);
         TextView aboutNote = new TextView(this);
-        aboutNote.setText("\nAbout\nULTRON v6.0 (JARVIS system) — Created by Mexo.\n"
+        aboutNote.setText("\nAbout\nULTRON + Miss Mexo v7.0 (JARVIS system) — Created by Mexo.\n"
                 + "Mujhe Mexo ne banaya hai, Sir. Main Mexo ka personal JARVIS hu.");
         aboutNote.setTextSize(13);
         aboutNote.setPadding(0, dp(10), 0, dp(4));
@@ -1189,6 +1398,9 @@ public class MainActivity extends Activity {
                     if (!pKey.isEmpty()) store.saveSecret("provider", pKey);
                     String hKey = higgsKey.getText().toString().trim();
                     if (!hKey.isEmpty()) store.saveSecret("higgs", hKey);
+                    String fn = femaleNameInput.getText().toString().trim();
+                    if (!fn.isEmpty()) prefs().edit().putString("female_name", fn).apply();
+                    applyCharacterUi();
                     prefs().edit().putString("iot_webhook",
                             iotUrl.getText().toString().trim())
                             .putString("tg_channel",
@@ -1338,6 +1550,11 @@ public class MainActivity extends Activity {
 
     private void applyVoicePreset() {
         if (tts == null) return;
+        if (isFemaleCharacter()) {
+            tts.setPitch(1.18f);
+            tts.setSpeechRate(0.92f); // soft, emotional, dheere
+            return;
+        }
         int warp = prefs().getInt("voice_warp", -1);
         if (warp >= 0) {
             tts.setPitch(V5Engine.warpPitch(warp));
@@ -1441,7 +1658,7 @@ public class MainActivity extends Activity {
                 if (r == TextToSpeech.LANG_MISSING_DATA || r == TextToSpeech.LANG_NOT_SUPPORTED) {
                     tts.setLanguage(new Locale("en", "IN"));
                 }
-                selectMaleVoice();
+                selectVoiceForCharacter();
                 applyVoicePreset();
                 // Engine garam karo: pehli awaaz me der na lage (silent).
                 try {
@@ -2050,13 +2267,22 @@ public class MainActivity extends Activity {
         if (autoMemoryOn()) {
             memory.addConversation("You", cmd);
             String fact = CommandParser.autoLearnFact(cmd);
-            if (fact != null) memory.add(fact);
+            if (fact != null) {
+                memory.add(fact);
+                if (DualCharacter.isCommonFact(fact)) {
+                    (isFemaleCharacter() ? maleMemory : femaleMemory).add(fact);
+                }
+            }
         }
         String s = " " + cmd.toLowerCase(Locale.ROOT).replaceAll("[?.!,]", " ").trim() + " ";
         if (s.startsWith(" jarvis ") && s.trim().length() > 6) {
             s = " " + s.trim().substring(6).trim() + " ";
         }
-        if (s.startsWith(" hey ultron ") && s.trim().length() > 10) {
+        if (s.startsWith(" hey love ") && s.trim().length() > 9) {
+            s = " " + s.trim().substring(9).trim() + " ";
+        } else if (s.startsWith(" hey miss mexo ") && s.trim().length() > 13) {
+            s = " " + s.trim().substring(13).trim() + " ";
+        } else if (s.startsWith(" hey ultron ") && s.trim().length() > 10) {
             s = " " + s.trim().substring(10).trim() + " ";
         } else if (s.startsWith(" ultron ") && s.trim().length() > 6) {
             s = " " + s.trim().substring(6).trim() + " ";
@@ -2072,8 +2298,28 @@ public class MainActivity extends Activity {
         }
         String greeting = OfflineRouter.greetingReply(cmd);
         if (greeting != null) {
-            reply(greeting);
+            reply(isFemaleCharacter()
+                    ? DualCharacter.greeting(character(), femaleName()) : greeting);
             return;
+        }
+        // v7 dual character switch (voice se)
+        String switchTo = DualCharacter.parseSwitch(cmd, femaleName());
+        if (switchTo != null) {
+            String target = "toggle".equals(switchTo)
+                    ? (isFemaleCharacter() ? DualCharacter.MALE : DualCharacter.FEMALE)
+                    : switchTo;
+            switchCharacter(target, true);
+            return;
+        }
+        // Female care replies (mood) — offline, pyaar/care se
+        if (isFemaleCharacter()) {
+            String care = DualCharacter.careReply(cmd, femaleName());
+            if (care != null) {
+                routeTag = "[OFFLINE]";
+                femaleMemory.add("Mood/care note: " + cmd);
+                reply(care);
+                return;
+            }
         }
 
         try {

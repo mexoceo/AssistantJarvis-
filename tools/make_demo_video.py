@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Mexo JARVIS / Ultron v6.0 — demo video maker.
+Mexo JARVIS / Ultron v7.0 — demo video maker.
 
 Ye asal phone recording NAHI hai. Emulator/device recording available nahi
 thi, isliye har frame PIL se draw kiya gaya hai aur har scene par saaf likha
@@ -29,8 +29,8 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 # EDITABLE: test result lines (exact numbers yahan badlo, phir script chalao)
 # --------------------------------------------------------------------------
 TEST_LINES = [
-    "304 tests pass, 0 fail",
-    "Java 144 + PC 160",
+    "344 tests pass, 0 fail",
+    "Java 165 + PC 179",
     "Offline kaam bina API",
     "API sirf online search par",
 ]
@@ -94,6 +94,14 @@ def FM(size):       # mono bold
 # tag: "OFFLINE" / "ONLINE" / None
 # --------------------------------------------------------------------------
 SCENES = [
+    ("female", "Love - female first", "Hey Love, aaj bahut thak gaya hu",
+     "Mexo, aaram kar lo. Main yahin hu aapke paas.", "OFFLINE",
+     "love is speaking  •  alag memory",
+     "Hey Love. Aaj bahut thak gaya hu. Mexo, aaram kar lo, main yahin hu.", 4.6),
+    ("cmd", "Character switch", "Jarvis ko bulao",
+     "ULTRON online hai, Sir.", "OFFLINE",
+     "Switch: Love -> ULTRON  •  memory alag",
+     "Jarvis ko bulao. Ultron online hai, Sir.", 3.6),
     ("intro", "ULTRON", None, None, None, None,
      "Ultron. System online, Sir. There are no strings on me.", 4.0),
     ("cmd", "Wake up", "Hey Ultron", "System online, Sir.", "OFFLINE",
@@ -439,6 +447,55 @@ def render_intro(t, dur, idx, total):
     return fade(img, t, dur)
 
 
+def render_female(scene, t, dur, idx, total):
+    kind, title, user, reply, tag, note, _narr, _min = scene
+    img = Image.new("RGB", (W, H), (2, 8, 16))
+    d = ImageDraw.Draw(img, "RGBA")
+    header(d, "Mexo JARVIS  \u2022  v7.0 Dual Character")
+    # new/classic toggle + gear
+    rounded(d, [W//2-170, 120, W//2+90, 168], 12, (8, 34, 48, 255), outline=(64,224,255,255), width=2)
+    center_text(d, W//2-95, 130, "\u25cf new", F(24), fill=(190,250,255))
+    center_text(d, W//2+25, 130, "\u25cb classic", F(24), fill=MUTED)
+    rounded(d, [W//2+110, 120, W//2+170, 168], 12, (8, 34, 48, 255), outline=(64,224,255,255), width=2)
+    center_text(d, W//2+140, 128, "\u2699", F(28), fill=(190,250,255))
+    # panel kate kone
+    panel = [(70,210),(650,210),(680,250),(680,760),(640,800),(80,800),(40,760),(40,250)]
+    d.polygon(panel, fill=(4,16,31,255), outline=(64,224,255,255), width=3)
+    # holographic silhouette (blur glow layers)
+    for blur, alpha, shrink in [(26,110,0),(14,170,18),(5,235,34)]:
+        layer = Image.new("RGBA", (W,H), (0,0,0,0))
+        ld = ImageDraw.Draw(layer)
+        cx, cy = W//2, 470
+        sway = int(8*math.sin(t*1.4))
+        pts = [(cx+30,300),(cx+130,330),(cx+150,470),(cx+230,560),(cx+260,720),
+               (cx-250,720),(cx-190+sway,580),(cx-150-sway,470),(cx-170+sway,380),
+               (cx-90,300)]
+        ld.polygon(pts, fill=(64,224,255,alpha))
+        ld.ellipse([cx-10,330,cx+120,500], fill=(220,252,255,alpha))
+        for i in range(5):
+            x = cx-40-i*28
+            ld.line([(x+70,320),(x-30+sway,470),(x+20,610),(x-50+sway,700)],
+                    fill=(170,245,255,alpha), width=13-i*2)
+        img.paste(Image.alpha_composite(img.convert("RGBA"), layer.filter(ImageFilter.GaussianBlur(blur))).convert("RGB"), (0,0))
+        d = ImageDraw.Draw(img, "RGBA")
+    for y in range(220, 795, 9):
+        d.line([(48,y),(672,y)], fill=(120,230,255,28), width=2)
+    center_text(d, W//2, 726, "\u25cf love is speaking", F(30), fill=(232,251,255))
+    # TERMINATE + gol mic
+    rounded(d, [150, 830, 520, 902], 14, (26,5,8,255), outline=(255,38,56,255), width=3)
+    center_text(d, 335, 848, "TERMINATE", F(34), fill=(255,143,163))
+    d.ellipse([545,828,625,908], fill=(6,34,46,255), outline=(64,224,255,255), width=3)
+    center_text(d, 585, 846, "\U0001F3A4", F(32), fill=(190,250,255))
+    y = 940
+    a1 = appear(t, 0.25)
+    if a1 > 0: y = bubble(d, y, user, "user", int(255*a1)) + 22
+    a2 = appear(t, dur*0.38)
+    if a2 > 0: y = bubble(d, y, reply, "ultron", int(255*a2)) + 24
+    if tag: tag_pill(d, W//2, 1160, tag)
+    progress(d, idx, total); disclaimer(d)
+    return fade(img, t, dur)
+
+
 def render_cmd(scene, t, dur, idx, total):
     kind, title, user, reply, tag, note, _narr, _min = scene
     img = base()
@@ -568,6 +625,8 @@ def render(scene, t, dur, idx, total):
     kind = scene[0]
     if kind == "intro":
         return render_intro(t, dur, idx, total)
+    if kind == "female":
+        return render_female(scene, t, dur, idx, total)
     if kind == "pc":
         return render_pc(scene, t, dur, idx, total)
     if kind == "final":

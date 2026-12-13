@@ -372,3 +372,13 @@ PyAudio chahiye (`pip install SpeechRecognition PyAudio pyttsx3`) aur
 internet lag sakta hai; mic sunta rehta hai, isliye sirf apni marzi se
 chalao. Ye libraries na hon to JARVIS saaf bata kar text mode me aa
 jayega, jahan `system on karo` / `system band karo` likh kar chalta hai.
+
+
+## v7 PC — Dual Character (Love pehle)
+PC par bhi app khulte hi female character **Love** default hai
+(config.json me `"character": "female"`, `"female_name": "Love"`).
+`Jarvis ko bulao` / `Love ko bulao` / `character badlo` se switch.
+Memory alag file: `female_memory.json` aur male `memory.json`.
+Care commands (`thak gaya hu`, `udaas hu`) par Love care se jawab
+deti hai [OFFLINE]. HUD me female ke liye cyan holographic look,
+side panels: left memory/skills/settings, right chat log.

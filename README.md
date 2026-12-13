@@ -3,6 +3,25 @@
 Mexo ka personal JARVIS assistant — **phone ke liye bhi, PC ke liye bhi.**
 Hinglish samajhta hai, gehri **male** awaaz me bolta hai, sab kuch free hai.
 
+## v7.0 — Dual Character: Love (female, pehle) + ULTRON (male)
+
+App khulte hi **Love** aati hai — cyan holographic female silhouette
+(lambe lehrate baal, chamakta dhundhla chehra, scanline glow, saans leti
+movement), neeche "love is speaking/thinking/listening", laal outline
+**TERMINATE** button + gol mic, upar **new / classic** toggle + gear.
+Naam Settings se badal sakte ho, wake: `Hey Love`.
+Switch: screen button ya voice — `Jarvis ko bulao` / `Love ko bulao` /
+`character badlo`. Awaaz, look, naam sab badal jata hai.
+Female awaaz soft, emotional, dheere (exact reel awaaz copy nahi,
+usi feel ki female Hindi voice auto-select hoti hai).
+**Dono ki memory alag hai** (female_memory / male memory): Love ki
+yaad me care/mood/pasand, ULTRON ki me kaam wali baatein; college/naam
+jaisi common baat dono ko pata hai. Secret kabhi save nahi.
+Care: `aaj bahut thak gaya hu`, `udaas hu`, `bukhar hai` par Love care
+se jawab deti hai [OFFLINE]. Purane saare feature dono character me
+chalte hain. Zip (Mark-LIV) ke features audit karke logic apne code me
+liya gaya, purana naam har jagah Mexo se badla, code copy nahi hua.
+
 ## v6.0 — ULTRON look, screen dekho, auto-send, system ON, schedule (phone + PC)
 
 Ultron-jaisa look: beech me robotic face (apna Canvas-drawn), laal/crimson

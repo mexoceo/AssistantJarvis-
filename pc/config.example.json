@@ -38,5 +38,7 @@
   "telegram_bot": {
     "bot_token": "YAHAN_BOTFATHER_TOKEN_DALO_YA_TELEGRAM_BOT_TOKEN_ENV_USE_KARO",
     "channel_id": "@YAHAN_APNA_CHANNEL"
-  }
+  },
+  "character": "female",
+  "female_name": "Love"
 }

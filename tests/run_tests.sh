@@ -9,11 +9,14 @@ javac -encoding UTF-8 -d /tmp/jarvis-test-classes \
   phone/src/com/mexo/jarvis/V5Engine.java \
   phone/src/com/mexo/jarvis/V6Engine.java \
   phone/src/com/mexo/jarvis/CommandParser.java \
-  tests/TestV5.java tests/TestV6.java
+  phone/src/com/mexo/jarvis/DualCharacter.java \
+  tests/TestV5.java tests/TestV6.java tests/TestV7.java
 java -cp /tmp/jarvis-test-classes TestV5
 java -cp /tmp/jarvis-test-classes TestV6
+java -cp /tmp/jarvis-test-classes TestV7
 echo "== PC mock tests =="
 python3 tests/test_pc_v5.py
 python3 tests/test_pc_v6.py
+python3 tests/test_pc_v7.py
 if [ -f tests/test_pc_memory.py ]; then python3 tests/test_pc_memory.py; fi
 echo "ALL TESTS PASS"

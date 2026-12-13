@@ -232,7 +232,7 @@ def _speak_higgs(text: str) -> bool:
 
 def speak(text: str) -> None:
     """JARVIS ki awaaz. Text hamesha screen par bhi aata hai."""
-    print(f"JARVIS {_route_tag}: {text}")
+    print(f"{character_display_name()} {_route_tag}: {text}")
     captured = getattr(_capture_local, "lines", None)
     if captured is not None:
         captured.append(str(text))
@@ -250,13 +250,18 @@ def speak(text: str) -> None:
     try:
         if _tts_engine is None:
             _tts_engine = pyttsx3.init()
+            want_female = is_female_character()
             for voice in _tts_engine.getProperty("voices"):
                 name = (voice.name or "").lower()
-                if "male" in name or "david" in name or "ravi" in name:
+                female_voice = any(x in name for x in
+                                   ("female", "zira", "heera", "kalpana", "priya"))
+                male_voice = any(x in name for x in ("male", "david", "ravi")) \
+                    and not female_voice
+                if (want_female and female_voice) or (not want_female and male_voice):
                     _tts_engine.setProperty("voice", voice.id)
                     break
-        base_rate = {"ultron": 150, "jarvis": 165, "normal": 180}.get(
-            voice_preset(), 150)
+        base_rate = 175 if is_female_character() else {
+            "ultron": 150, "jarvis": 165, "normal": 180}.get(voice_preset(), 150)
         try:
             intensity = int(load_config().get("voice_intensity", 75))
         except Exception:
@@ -318,6 +323,77 @@ def save_config_update(updates: dict) -> bool:
 
 def assistant_name() -> str:
     return str(load_config().get("assistant_name") or "JARVIS").strip() or "JARVIS"
+
+
+# ---------------- v7 Dual Character (female first) ----------------
+def character() -> str:
+    c = str(load_config().get("character", "female")).strip().lower()
+    return "male" if c in ("male", "jarvis", "ultron") else "female"
+
+
+def is_female_character() -> bool:
+    return character() == "female"
+
+
+def female_name() -> str:
+    return str(load_config().get("female_name") or "Love").strip() or "Love"
+
+
+def character_display_name() -> str:
+    return female_name() if is_female_character() else "ULTRON"
+
+
+def parse_character_switch(raw: str):
+    s = " " + re.sub(r"[?.!,]", " ", str(raw).lower()).strip() + " "
+    s = re.sub(r"\s+", " ", s)
+    if any(x in s for x in (" character badlo ", " character badal ",
+                            " switch character ", " dusra character ")):
+        return "toggle"
+    if not any(x in s for x in (" bulao ", " bula ", " badlo ", " badal ",
+                                " switch ", " lao ", " aao ", " character ")):
+        return None
+    if any(x in s for x in (" " + female_name().lower() + " ", " miss mexo ", " love ",
+                            " miss ", " female ", " ladki ")):
+        return "female"
+    if any(x in s for x in (" jarvis ", " ultron ", " male ", " ladka ")):
+        return "male"
+    return None
+
+
+def care_reply(raw: str):
+    s = str(raw).lower()
+    if any(x in s for x in ("thak gaya", "thak gayi", "bahut thak", "tired")):
+        return ("Mexo, aap bahut thak gaye ho. Thoda aaram kar lo, paani pi lo. "
+                "Main yahin hu aapke paas, koi jaldi nahi hai.")
+    if any(x in s for x in ("udaas", "sad hu", "man nahi lag", "akela lag", "lonely")):
+        return ("Mexo, udaas mat ho. Main hu na aapke saath. "
+                "Batao kya hua, main sun rahi hu.")
+    if any(x in s for x in ("bimar", "bimaar", "bukhar", "fever", "sir dard", "tabiyat")):
+        return ("Mexo, apna khayal rakho. Dawai li aapne? Paani piyo aur aaram karo, "
+                "main yaad dila dungi.")
+    if any(x in s for x in ("khana nahi khaya", "bhookh", "khana khaya")):
+        return "Mexo, khana time par kha lena. Aapki sehat sabse pehle hai."
+    if any(x in s for x in ("neend nahi", "so nahi pa", "jaag raha")):
+        return "Mexo, phone side me rakho aur aankhein band karo. Good night, sweet dreams."
+    if any(x in s for x in ("miss you", "yaad aa rahi", "kaisi ho")):
+        return "Main bilkul theek hu, Mexo. Aapki bahut care karti hu. Aap batao, din kaisa raha?"
+    if "good morning" in s:
+        return "Good morning Mexo. Chai pi li? Aaj ka din aapka bahut achha jaye."
+    if any(x in s for x in ("good night", "sone ja", "so raha")):
+        return "Good night Mexo. Aaram se so jao, kal subah milte hain."
+    if any(x in s for x in ("tension", "pareshan", "stress", "dar lag")):
+        return "Mexo, tension mat lo. Mujhe aap par poora bharosa hai, main madad karungi."
+    return None
+
+
+def switch_character(target: str) -> str:
+    if target == "toggle":
+        target = "male" if is_female_character() else "female"
+    save_config_update({"character": target})
+    if target == "female":
+        return (f"Main aa gayi, Mexo. Main {female_name()} hu, "
+                "aapki care karne wali. Batao, kya karna hai?")
+    return "ULTRON online hai, Sir. Mexo ka system taiyaar hai. Boliye, kya karna hai?"
 
 
 def hud_accent() -> str:
@@ -440,6 +516,8 @@ def _store_path(file_global, filename: str) -> Path:
 
 
 def _memory_path() -> Path:
+    if is_female_character():
+        return _store_path(HERE / "female_memory.json", "female_memory.json")
     return _store_path(MEMORY_FILE, "memory.json")
 
 
@@ -4574,6 +4652,18 @@ def _handle_inner(cmd: str, confirm) -> bool:
     if _creator:
         speak(_creator)
         return True
+    _switch = parse_character_switch(raw)
+    if _switch:
+        globals()["_route_tag"] = "[OFFLINE]"
+        speak(switch_character(_switch))
+        return True
+    if is_female_character():
+        _care = care_reply(raw)
+        if _care:
+            globals()["_route_tag"] = "[OFFLINE]"
+            add_fact("Mood/care note: " + raw)
+            speak(_care)
+            return True
     _v6_result = handle_v6(raw, confirm)
     if _v6_result is not None:
         return _v6_result
