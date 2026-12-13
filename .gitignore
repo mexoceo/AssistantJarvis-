@@ -1,0 +1,10 @@
+# Secrets — kabhi commit mat karo
+pc/config.json
+config.json
+*.keystore
+
+# Build output
+phone/build/
+*.apk
+__pycache__/
+*.pyc

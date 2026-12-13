@@ -1,0 +1,6 @@
+# JARVIS PC - sirf voice mode ke liye chahiye.
+# Text mode bina kuch install kiye chalta hai (sirf Python).
+# Install:  pip install -r requirements.txt
+SpeechRecognition>=3.10
+PyAudio>=0.2.14
+pyttsx3>=2.90

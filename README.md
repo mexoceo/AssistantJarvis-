@@ -1,0 +1,40 @@
+# Mexo JARVIS
+
+Mexo ka personal JARVIS assistant — **phone ke liye bhi, PC ke liye bhi.**
+Hinglish samajhta hai, gehri awaaz me bolta hai, sab kuch free hai.
+
+## Phone (Android app)
+
+- Bada mic button dabao aur bolo, ya neeche type karo.
+- Commands: koi bhi app naam se kholo (`YouTube kholo`), call lagao
+  (`Mummy ko call karo` — pehle confirm karega), WhatsApp message taiyaar karo
+  (Send tumhe dabana hoga), torch, alarm/reminder, time, date, battery,
+  YouTube/Google search, volume.
+- Koi bhi sawaal: **Settings** me apni free Gemini API key dalo
+  (key phone me encrypted save hoti hai, kahin bheji nahi jati).
+  Free key: aistudio.google.com/apikey
+- Code: `phone/` folder. Build: `bash phone/build.sh`
+  (JDK 17 + Android SDK platform 36 chahiye). APK `Mexo-JARVIS.apk` banta hai.
+
+## PC (Windows)
+
+- `pc/` folder me `jarvis_pc.py` hai. Chalao: `python jarvis_pc.py`
+- Voice mode: `pip install -r pc/requirements.txt` phir `python pc/jarvis_pc.py --voice`
+- Poori guide: `pc/README.md`
+
+## Sach wali limits (v1)
+
+- Screen off par "Jarvis" bolne se abhi nahi jaagta — mic button dabana hoga.
+  Ye jaan-bujh kar v1 me nahi dala, kyunki aadha-adhura wake word battery
+  khata hai aur galat time par jaagta hai. Pakka wala agle version me aayega.
+- WhatsApp message JARVIS taiyaar karke chat khol deta hai, Send tum dabate ho.
+  Auto-send se number ban hone ka risk hota hai, isliye aisa rakha hai.
+- Sawaal-jawab ke liye internet + free Gemini key chahiye.
+  Bina key ke saare local commands (app, call, torch, alarm...) chalte hain.
+- PC band/restart/sleep/lock hamesha pehle poochh kar hota hai.
+
+## Safety
+
+- Koi API key code me nahi hai. Phone me key encrypted storage me,
+  PC par `config.json` / environment variable me rehti hai.
+- `config.json` aur signing keystore kabhi GitHub par mat dalo.
