@@ -2151,6 +2151,408 @@ def creator_reply(raw: str):
     return CREATOR_REPLY if asks else None
 
 
+# ---------------- v5.0 features (original code, ideas reference se) ----------------
+import math as _math
+import socket as _socket
+import subprocess as _sp
+import threading as _threading
+
+_PC_MODES = {
+    "coding": ("CODING MODE", ["code", "chrome"], "Coding mode ON, Sir. Editor aur browser khol raha hoon."),
+    "gaming": ("GAMING MODE", [], "Gaming mode ON, Sir. Faltu cheezein band rakho, jeet ke aana."),
+    "padhai": ("PADHAI MODE", [], "Padhai mode ON, Sir. Dhyaan sirf padhai par."),
+    "study": ("PADHAI MODE", [], "Padhai mode ON, Sir. Dhyaan sirf padhai par."),
+    "chill": ("CHILL MODE", ["youtube"], "Chill mode ON, Sir. Aaram karo."),
+    "security": ("SECURITY MODE", [], "Security mode ON, Sir. Network aur process par nazar rakhunga, bolo to audit karun."),
+    "normal": ("NORMAL MODE", [], "Normal mode par wapas aa gaya, Sir."),
+}
+_pc_mode = "normal"
+_timer_thread = None
+_file_undo = None  # (trash_path, original_path)
+
+
+def pc_mode_for(raw):
+    s = _normalize_cmd(raw)
+    if "mode" not in s and "workspace" not in s:
+        return None
+    for key, val in _PC_MODES.items():
+        if key in s:
+            return (key,) + val
+    return None
+
+
+_STOP = {"mera", "meri", "mere", "hai", "hain", "kya", "aur", "bhi", "ko",
+         "ka", "ki", "ke", "me", "par", "se", "yaad", "recall", "karo",
+         "batao", "the", "a", "an", "is", "of", "to", "my", "sir"}
+
+
+def _tokens(text):
+    return [w for w in _normalize_cmd(text).split()
+            if len(w) >= 3 and w not in _STOP]
+
+
+def semantic_recall(query, memories, max_hits=3):
+    q = _tokens(query)
+    if not q or not memories:
+        return []
+    n = len(memories)
+    docs = [_tokens(m) for m in memories]
+    df = {}
+    for d in docs:
+        for w in set(d):
+            df[w] = df.get(w, 0) + 1
+
+    def vec(toks):
+        if not toks:
+            return {}
+        tf = {}
+        for t in toks:
+            tf[t] = tf.get(t, 0) + 1
+        return {w: (c / len(toks)) * _math.log(1 + n / (1 + df.get(w, 0)))
+                for w, c in tf.items()}
+
+    qv = vec(q)
+    scored = []
+    for i, d in enumerate(docs):
+        dv = vec(d)
+        dot = sum(v * dv.get(w, 0) for w, v in qv.items())
+        na = _math.sqrt(sum(v * v for v in qv.values()))
+        nb = _math.sqrt(sum(v * v for v in dv.values()))
+        score = dot / (na * nb) if na and nb else 0
+        for qw in q:
+            for dw in d:
+                if dw == qw:
+                    score += 0.25
+                elif dw.startswith(qw) or qw.startswith(dw):
+                    score += 0.15
+        if score > 0.05:
+            scored.append((score, memories[i]))
+    scored.sort(reverse=True)
+    return [m for _, m in scored[:max_hits]]
+
+
+def parse_timer_seconds(raw):
+    s = _normalize_cmd(raw)
+    if "timer" not in s:
+        return -1
+    total = 0
+    m = re.search(r"(\d+)\s*(ghanta|ghante|hour|hours|hr)", s)
+    if m:
+        total += int(m.group(1)) * 3600
+    m = re.search(r"(\d+)\s*(minute|minutes|min)", s)
+    if m:
+        total += int(m.group(1)) * 60
+    m = re.search(r"(\d+)\s*(second|seconds|sec)", s)
+    if m:
+        total += int(m.group(1))
+    if total == 0:
+        m = re.search(r"timer\s*(\d+)", s)
+        if m:
+            total = int(m.group(1)) * 60
+    return total if total > 0 else -1
+
+
+def media_action(raw):
+    s = _normalize_cmd(raw)
+    if any(w in s for w in ("next song", "agla gaana", "agla gana", "next track")):
+        return "next"
+    if any(w in s for w in ("previous song", "pichhla gaana", "pichla gaana")):
+        return "previous"
+    if any(w in s for w in ("pause", "gaana roko", "music roko")):
+        return "pause"
+    if any(w in s for w in ("play karo", "resume", "music chalao", "play music")):
+        return "play"
+    return None
+
+
+def iot_preset(raw):
+    s = _normalize_cmd(raw)
+    if not any(w in s for w in ("room", "light", "iot", "preset", "lamp")):
+        return None
+    for name, words in (("crimson", ("crimson", "laal")), ("cyan", ("cyan", "neela")),
+                        ("amber", ("amber", "peela")), ("stealth", ("stealth", "andhera"))):
+        if any(w in s for w in words):
+            return name
+    return None
+
+
+def network_audit():
+    lines = []
+    try:
+        host = _socket.gethostname()
+        lines.append(f"PC naam: {host}.")
+        try:
+            lines.append("Local IP: " + _socket.gethostbyname(host) + ".")
+        except Exception:
+            pass
+    except Exception:
+        pass
+    try:
+        import psutil
+        conns = [c for c in psutil.net_connections(kind="inet")
+                 if c.status == "ESTABLISHED"]
+        lines.append(f"Abhi {len(conns)} network connection chalu hain.")
+        ports = sorted({c.laddr.port for c in psutil.net_connections(kind="inet")
+                        if c.status == "LISTEN" and c.laddr})
+        if ports:
+            lines.append("Khule listening ports: "
+                         + ", ".join(str(p) for p in ports[:15]) + ".")
+    except Exception:
+        lines.append("Poori connection list ke liye pip install psutil karo.")
+    try:
+        start = time.time()
+        with _socket.create_connection(("8.8.8.8", 53), timeout=3):
+            lines.append(f"Ping OK, {int((time.time()-start)*1000)} millisecond.")
+    except Exception:
+        lines.append("Ping fail, internet kamzor ya band lagta hai.")
+    return " ".join(lines)
+
+
+def process_list_text():
+    try:
+        import psutil
+        procs = []
+        for p in psutil.process_iter(["pid", "name", "memory_percent"]):
+            try:
+                procs.append((p.info["memory_percent"] or 0,
+                              p.info["pid"], p.info["name"]))
+            except Exception:
+                pass
+        procs.sort(reverse=True)
+        top = procs[:8]
+        return "Sabse zyada RAM lene wale process, Sir: " + "; ".join(
+            f"{name} (PID {pid}, {mem:.1f}% RAM)" for mem, pid, name in top)
+    except Exception:
+        return "Process list ke liye pip install psutil karo, Sir."
+
+
+def kill_process(name, confirm):
+    try:
+        import psutil
+    except Exception:
+        return "Process band karne ke liye pip install psutil karo, Sir."
+    matches = []
+    for p in psutil.process_iter(["pid", "name"]):
+        try:
+            if name.lower() in (p.info["name"] or "").lower():
+                matches.append(p)
+        except Exception:
+            pass
+    if not matches:
+        return f"'{name}' naam ka process nahi mila, Sir."
+    desc = ", ".join(f"{p.info['name']} (PID {p.info['pid']})" for p in matches[:5])
+    if not confirm(f"Ye process band karun, Sir? {desc} (haan/yes likho)"):
+        return "Theek hai Sir, kuch band nahi kiya."
+    done = 0
+    for p in matches:
+        try:
+            p.terminate()
+            done += 1
+        except Exception:
+            pass
+    return f"{done} process band kar diye, Sir."
+
+
+def git_status_text():
+    try:
+        out = _sp.run(["git", "status", "--short", "--branch"],
+                      capture_output=True, text=True, timeout=10)
+        if out.returncode != 0:
+            return ("Ye folder git repo nahi lagta, Sir. "
+                    + (out.stderr.strip().splitlines() or [""])[0])
+        lines = [ln for ln in out.stdout.splitlines() if ln.strip()]
+        if len(lines) <= 1:
+            return "Git saaf hai, Sir. " + (lines[0] if lines else "")
+        return (f"Git status, Sir: {lines[0]}. "
+                f"{len(lines)-1} file me badlaav hai: "
+                + ", ".join(ln.strip() for ln in lines[1:6]))
+    except FileNotFoundError:
+        return "Git PC par install nahi hai, Sir."
+    except Exception as e:
+        return f"Git status nahi mila, Sir: {e}"
+
+
+def handle_v5(raw, confirm):
+    """v5 commands. True = handle ho gaya."""
+    global _pc_mode, _timer_thread, _file_undo
+    s = _normalize_cmd(raw)
+    mode = pc_mode_for(raw)
+    if mode:
+        _pc_mode = mode[0]
+        speak(mode[3])
+        for app in mode[2]:
+            try:
+                open_app(app)
+            except Exception:
+                pass
+        return True
+    if any(w in s for w in ("kaunsa mode", "mode kya hai", "konsa mode")):
+        speak(f"Abhi {_pc_mode} mode chal raha hai, Sir.")
+        return True
+    m = re.match(r"(?:recall karo|recall kar|yaad karo)\s+(.+)$", s)
+    if m or s.startswith("recall "):
+        q = m.group(1) if m else s[7:]
+        hits = semantic_recall(q, load_memory())
+        speak("Yaad aaya, Sir:\n" + "\n".join("• " + h for h in hits)
+              if hits else "Us baare me kuch yaad nahi mila, Sir.")
+        return True
+    if any(w in s for w in ("status briefing", "din ka summary", "poora status",
+                             "chronos")):
+        speak(opening_briefing(with_news=False))
+        return True
+    if any(w in s for w in ("aage kya karu", "aage kya karun", "suggestion do")):
+        hour = datetime.now().hour
+        if hour >= 23 or hour < 5:
+            speak("Raat bahut ho gayi hai, Sir. So jao, kal briefing dunga.")
+        elif _pc_mode == "padhai":
+            speak("Padhai mode chal raha hai, Sir. 25 minute ka timer lagau?")
+        else:
+            speak("Sab shaant hai, Sir. Gaana chalau, padhai mode lagau, "
+                  "ya kuch search karu?")
+        return True
+    sec = parse_timer_seconds(raw)
+    if sec > 0:
+        def _done():
+            time.sleep(sec)
+            speak("Timer khatm ho gaya, Sir!")
+        _timer_thread = _threading.Thread(target=_done, daemon=True)
+        _timer_thread.start()
+        speak(f"{sec // 60} minute {sec % 60} second ka timer laga diya, Sir."
+              if sec >= 60 else f"{sec} second ka timer laga diya, Sir.")
+        return True
+    act = media_action(raw)
+    if act:
+        speak(media_key_pc(act))
+        return True
+    if any(w in s for w in ("network audit", "network check", "ports batao",
+                             "connection batao", "internet hai")):
+        speak(network_audit())
+        return True
+    if any(w in s for w in ("process list", "process batao", "kaunsi app chal",
+                             "running process")):
+        speak(process_list_text())
+        return True
+    m = re.match(r"(?:process band karo|process kill karo|kill process)\s+(.+)$", s)
+    if m:
+        speak(kill_process(m.group(1).strip(), confirm))
+        return True
+    if any(w in s for w in ("git status", "repo status", "git batao")):
+        speak(git_status_text())
+        return True
+    if any(w in s for w in ("clipboard saaf", "clipboard clear")):
+        speak(clipboard_clear_pc())
+        return True
+    m = re.match(r"(?:file delete karo|file mitao|delete file)\s+(.+)$", s)
+    if m:
+        speak(file_delete_pc(m.group(1).strip(), confirm))
+        return True
+    if any(w in s for w in ("undo karo", "file wapas", "undo delete")):
+        speak(file_undo_pc())
+        return True
+    preset = iot_preset(raw)
+    if preset:
+        speak(iot_preset_pc(preset))
+        return True
+    m = re.search(r"(?:voice intensity|voice warp|awaaz gehri)\s*(\d{1,3})?", s)
+    if m and any(w in s for w in ("voice", "awaaz", "warp")):
+        val = int(m.group(1)) if m.group(1) else 75
+        val = max(0, min(100, val))
+        save_config_update({"voice_intensity": val})
+        speak(f"Voice intensity {val} kar di, Sir. Awaaz utni gehri sunegi "
+              "(pyttsx3 me pitch control nahi hota, rate dheere kar diya hai).")
+        return True
+    if any(w in s for w in ("test voice", "awaaz test", "voice test")):
+        speak("Main JARVIS hoon, Sir. Mujhe Mexo ne banaya hai.")
+        return True
+    return False
+
+
+def media_key_pc(action):
+    try:
+        if sys.platform.startswith("win"):
+            import ctypes
+            codes = {"next": 0xB0, "previous": 0xB1, "pause": 0xB3, "play": 0xB3}
+            ctypes.windll.user32.keybd_event(codes[action], 0, 0, 0)
+            ctypes.windll.user32.keybd_event(codes[action], 0, 2, 0)
+            return {"next": "Agla gaana", "previous": "Pichhla gaana",
+                    "pause": "Music rok/chala diya",
+                    "play": "Music chala/rok diya"}[action] + ", Sir."
+        return "Media key sirf Windows par chalegi, Sir."
+    except Exception as e:
+        return f"Media key nahi chali, Sir: {e}"
+
+
+def clipboard_clear_pc():
+    try:
+        import pyperclip
+        pyperclip.copy("")
+        return "Clipboard saaf kar diya, Sir."
+    except Exception:
+        return "Clipboard saaf karne ke liye pip install pyperclip karo, Sir."
+
+
+def _find_file_pc(query):
+    roots = [Path.home() / "Downloads", Path.home() / "Documents",
+             Path.home() / "Desktop", HERE]
+    for root in roots:
+        if not root.exists():
+            continue
+        for p in root.rglob("*"):
+            if query.lower() in p.name.lower() and p.is_file():
+                return p
+    return None
+
+
+def file_delete_pc(query, confirm):
+    global _file_undo
+    target = _find_file_pc(query)
+    if target is None:
+        return f"'{query}' naam ki file Downloads/Documents/Desktop me nahi mili, Sir."
+    if not confirm(f"File delete karun, Sir? {target} (haan/yes likho)"):
+        return "Theek hai Sir, kuch delete nahi kiya."
+    trash = HERE / ".jarvis_trash"
+    trash.mkdir(exist_ok=True)
+    dest = trash / target.name
+    try:
+        shutil.move(str(target), str(dest))
+        _file_undo = (dest, target)
+        return "File delete kar di, Sir. 'Undo karo' bolne par wapas le aaunga."
+    except Exception as e:
+        return f"Delete nahi ho paya, Sir: {e}"
+
+
+def file_undo_pc():
+    global _file_undo
+    if not _file_undo or not _file_undo[0].exists():
+        return "Undo karne ke liye kuch nahi hai, Sir."
+    try:
+        shutil.move(str(_file_undo[0]), str(_file_undo[1]))
+        name = _file_undo[1].name
+        _file_undo = None
+        return f"File wapas le aaya, Sir: {name}"
+    except Exception as e:
+        return f"Undo nahi ho paya, Sir: {e}"
+
+
+def iot_preset_pc(preset):
+    url = str(load_config().get("iot_webhook", "")).strip()
+    if not url:
+        return ("Room preset ke liye config.json me iot_webhook URL dalna hoga, "
+                "Sir. Bina setup ke jhootha 'ho gaya' nahi bolunga.")
+    try:
+        req = urllib.request.Request(
+            url, data=json.dumps({"preset": preset,
+                                  "source": "mexo-jarvis"}).encode(),
+            headers={"Content-Type": "application/json"}, method="POST")
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            if 200 <= resp.status < 300:
+                return f"{preset} preset lag gaya, Sir."
+            return f"Preset nahi laga, Sir. Server ne {resp.status} diya."
+    except Exception as e:
+        return f"Preset nahi bheja gaya, Sir: {e}"
+
+
+
 def classify_route(raw: str) -> str:
     """'[OFFLINE]' ya '[ONLINE]' — API lagegi ya nahi."""
     s = _normalize_cmd(raw)
@@ -2161,6 +2563,15 @@ def classify_route(raw: str) -> str:
     def has(*words):
         return any(w in padded for w in words)
 
+    if (pc_mode_for(s) or parse_timer_seconds(s) > 0 or media_action(s)
+            or iot_preset(s) or s.startswith("recall ")
+            or has("recall karo", "status briefing", "din ka summary",
+                   "aage kya karu", "network audit", "network check",
+                   "process list", "process band", "git status",
+                   "clipboard saaf", "file delete", "undo karo",
+                   "voice intensity", "voice warp", "test voice",
+                   "kaunsa mode", "mode kya hai")):
+        return "[OFFLINE]"
     if has("yaad rakho", "yaad rakhna", "kya yaad hai", "meri yaadein",
            "bhool jao", "saari yaad", "shortcut", "routine", "tasks",
            "task list", "provider status", "kaunsa provider",
@@ -2224,6 +2635,8 @@ def handle(cmd: str, confirm) -> bool:
     _greeting = greeting_reply(raw)
     if _greeting:
         speak(_greeting)
+        return True
+    if handle_v5(raw, confirm):
         return True
     s = " " + re.sub(r"[?.!,]", " ", raw.lower()).strip() + " "
     if s.startswith(" jarvis ") and len(s.strip()) > 6:

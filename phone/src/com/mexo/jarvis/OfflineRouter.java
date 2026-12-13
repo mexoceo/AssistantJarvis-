@@ -95,6 +95,23 @@ public final class OfflineRouter {
         if (greetingReply(s) != null) return Route.OFFLINE;
         if (creatorReply(s) != null) return Route.OFFLINE;
 
+        // --- v5.0 naye offline kaam (API bilkul nahi) ---
+        if (V5Engine.modeFor(s) != null || V5Engine.recallQuery(s) != null
+                || V5Engine.parseTimerSeconds(s) > 0
+                || V5Engine.mediaAction(s) != null
+                || V5Engine.parseFileCommand(s) != null
+                || V5Engine.isNetworkCheck(s)
+                || V5Engine.iotPreset(s) != null
+                || V5Engine.isSentry(s)
+                || V5Engine.parseWarp(s) != null
+                || V5Engine.parseNewCommand(s) != null
+                || V5Engine.isStatusBriefing(s)
+                || V5Engine.isSuggestionAsk(s)
+                || has(s, "clipboard saaf", "clipboard clear",
+                        "test voice", "awaaz test", "voice test",
+                        "kaunsa mode", "mode kya hai")) {
+            return Route.OFFLINE;
+        }
         // --- Pehle pakke OFFLINE kaam (API bilkul nahi) ---
         // Memory / shortcuts / routines / briefing ka local hissa
         if (has(s, "yaad rakho", "yaad rakhna", "kya yaad hai", "meri yaadein",

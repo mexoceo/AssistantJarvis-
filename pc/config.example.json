@@ -31,5 +31,7 @@
   },
   "custom_commands": {
     "study mode": "youtube pe lofi search karo"
-  }
+  },
+  "voice_intensity": 75,
+  "iot_webhook": ""
 }

@@ -33,6 +33,14 @@ import android.media.MediaRecorder;
 import android.media.audiofx.AcousticEchoCanceler;
 import android.media.audiofx.NoiseSuppressor;
 import android.media.MediaPlayer;
+import android.view.KeyEvent;
+import android.net.wifi.WifiInfo;
+import android.net.wifi.WifiManager;
+import android.app.NotificationManager;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.net.InetSocketAddress;
+import java.net.Socket;
 import android.net.ConnectivityManager;
 import android.net.NetworkCapabilities;
 import android.os.Environment;
@@ -309,7 +317,7 @@ public class MainActivity extends Activity {
         title.setLetterSpacing(0.28f);
         titleBox.addView(title);
         TextView subtitle = new TextView(this);
-        subtitle.setText("v4.3 · PERSONAL AI SYSTEM · Created by Mexo");
+        subtitle.setText("v5.0 · PERSONAL AI SYSTEM · Created by Mexo");
         subtitle.setTextColor(MUTED);
         subtitle.setTextSize(10);
         subtitle.setTypeface(Typeface.MONOSPACE);
@@ -991,6 +999,46 @@ public class MainActivity extends Activity {
         remotePin.setSingleLine(true);
         box.addView(remotePin);
 
+        // v5.0: Voice warp + IoT webhook
+        TextView warpLabel = new TextView(this);
+        warpLabel.setText("\nVoice warp (awaaz ki gehraai)\nAbhi: "
+                + (prefs().getInt("voice_warp", -1) < 0 ? "preset wali"
+                        : prefs().getInt("voice_warp", -1) + "/100"));
+        warpLabel.setTextSize(13);
+        box.addView(warpLabel);
+        LinearLayout warpRow = new LinearLayout(this);
+        warpRow.setOrientation(LinearLayout.HORIZONTAL);
+        for (int w : new int[]{30, 55, 75, 95}) {
+            Button wb = smallButton(String.valueOf(w));
+            wb.setOnClickListener(v -> {
+                prefs().edit().putInt("voice_warp", w).apply();
+                applyVoicePreset();
+                warpLabel.setText("\nVoice warp (awaaz ki gehraai)\nAbhi: " + w + "/100");
+                speak("Theek hai, Sir. Awaaz ki gehraai " + w + " kar di.");
+            });
+            warpRow.addView(wb);
+        }
+        Button warpOff = smallButton("Preset");
+        warpOff.setOnClickListener(v -> {
+            prefs().edit().remove("voice_warp").apply();
+            applyVoicePreset();
+            speak("Preset wali awaaz par wapas aa gaya, Sir.");
+        });
+        warpRow.addView(warpOff);
+        box.addView(warpRow);
+        TextView iotLabel = new TextView(this);
+        iotLabel.setText("\nIoT room presets (optional)\nHome Assistant webhook URL dalo, "
+                + "phir bolo \"room crimson karo\". URL na ho to preset nahi chalega.");
+        iotLabel.setTextSize(13);
+        box.addView(iotLabel);
+        EditText iotUrl = new EditText(this);
+        iotUrl.setHint("https://.../api/webhook/jarvis-room");
+        iotUrl.setText(prefs().getString("iot_webhook", ""));
+        iotUrl.setSingleLine(true);
+        box.addView(iotUrl);
+        // iotUrl save hook: settings Save me prefs ke saath
+        iotUrl.setTag("iot_webhook_input");
+
         // v4.2: Mic test + status, taaki dikkat turant pakdi jaye.
         TextView micLabel = new TextView(this);
         micLabel.setText("\nMic test\n" + micStatusLine());
@@ -1047,6 +1095,8 @@ public class MainActivity extends Activity {
                     if (!pKey.isEmpty()) store.saveSecret("provider", pKey);
                     String hKey = higgsKey.getText().toString().trim();
                     if (!hKey.isEmpty()) store.saveSecret("higgs", hKey);
+                    prefs().edit().putString("iot_webhook",
+                            iotUrl.getText().toString().trim()).apply();
                     applyRemoteSetting(remoteBox.isChecked(),
                             remotePin.getText().toString().trim());
                     updateClockAndSystems();
@@ -1182,6 +1232,12 @@ public class MainActivity extends Activity {
 
     private void applyVoicePreset() {
         if (tts == null) return;
+        int warp = prefs().getInt("voice_warp", -1);
+        if (warp >= 0) {
+            tts.setPitch(V5Engine.warpPitch(warp));
+            tts.setSpeechRate(0.92f);
+            return;
+        }
         switch (voicePreset()) {
             case "jarvis":
                 tts.setPitch(0.72f);
@@ -1930,6 +1986,9 @@ public class MainActivity extends Activity {
                     return;
                 }
             }
+
+            // v5.0 naye features (modes, cerebro, timer, media, file...)
+            if (handleV5Command(cmd, s)) return;
 
             // v4 command center: live, briefing, research, routines, file...
             if (handleV4Command(cmd, s)) return;
@@ -3339,6 +3398,449 @@ public class MainActivity extends Activity {
         return prefs().getBoolean("provider_on", false)
                 && !prefs().getString("provider_endpoint", "").trim().isEmpty()
                 && !prefs().getString("provider_model", "").trim().isEmpty();
+    }
+
+    // ---------------- v5.0 features ----------------
+
+    private boolean handleV5Command(String cmd, String s) {
+        // Workspace modes
+        V5Engine.Mode mode = V5Engine.modeFor(cmd);
+        if (mode != null) { activateMode(mode); return true; }
+        if (has(s, "kaunsa mode", "mode kya hai", "konsa mode")) {
+            String cur = prefs().getString("workspace_mode", "normal");
+            reply("Abhi " + cur + " mode chal raha hai, Sir. "
+                    + "Coding, gaming, padhai, chill ya security mode bol sakte ho.");
+            return true;
+        }
+        // Cerebro semantic recall
+        String recallQ = V5Engine.recallQuery(cmd);
+        if (recallQ != null) {
+            List<String> hits = V5Engine.semanticRecall(recallQ, memory.list(), 3);
+            if (hits.isEmpty()) {
+                reply("Us baare me kuch yaad nahi mila, Sir. "
+                        + "\"Yaad rakho ...\" bolke sikha sakte ho.");
+            } else {
+                StringBuilder sb = new StringBuilder("Yaad aaya, Sir:\n");
+                for (String h : hits) sb.append("• ").append(h).append("\n");
+                List<String> conn = V5Engine.connections(hits.get(0), memory.list());
+                if (!conn.isEmpty())
+                    sb.append("Isse judi cheezein: ").append(String.join(", ", conn));
+                reply(sb.toString().trim());
+            }
+            return true;
+        }
+        // Chronos status briefing + suggestion
+        if (V5Engine.isStatusBriefing(cmd)) { statusBriefing(); return true; }
+        if (V5Engine.isSuggestionAsk(cmd)) {
+            int hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
+            reply(V5Engine.suggestion(hour, batteryPercentV5(),
+                    center.tasks().size(),
+                    prefs().getString("workspace_mode", "normal")));
+            return true;
+        }
+        // Voice warp / test voice
+        Integer warp = V5Engine.parseWarp(cmd);
+        if (warp != null) {
+            prefs().edit().putInt("voice_warp", warp).apply();
+            applyVoicePreset();
+            reply("Voice warp " + warp + " kar diya, Sir. Awaaz ab itni gehri sunegi.");
+            return true;
+        }
+        if (has(s, "test voice", "awaaz test", "voice test")) {
+            reply("Main JARVIS hoon, Sir. Mujhe Mexo ne banaya hai. "
+                    + "Awaaz saaf aa rahi hai to sab theek hai.");
+            return true;
+        }
+        // Media controller
+        String media = V5Engine.mediaAction(cmd);
+        if (media != null) { mediaKey(media); return true; }
+        // Quick timer (reminder se pehle)
+        long timerSec = V5Engine.parseTimerSeconds(cmd);
+        if (timerSec > 0) { startQuickTimer(timerSec); return true; }
+        if (s.contains("timer") && has(s, "band", "cancel", "roko")) {
+            cancelQuickTimer();
+            reply("Timer band kar diya, Sir.");
+            return true;
+        }
+        // Clipboard saaf/padho (summarize wala v4 me jayega)
+        if (has(s, "clipboard saaf", "clipboard clear")) {
+            ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("", ""));
+            reply("Clipboard saaf kar diya, Sir.");
+            return true;
+        }
+        if (has(s, "clipboard padho", "clipboard batao", "clipboard me kya")) {
+            ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            CharSequence text = null;
+            if (cm != null && cm.hasPrimaryClip()
+                    && cm.getPrimaryClip().getItemCount() > 0) {
+                text = cm.getPrimaryClip().getItemAt(0).coerceToText(this);
+            }
+            reply(text == null || text.toString().trim().isEmpty()
+                    ? "Clipboard khaali hai, Sir."
+                    : "Clipboard me ye hai, Sir: " + text.toString().trim());
+            return true;
+        }
+        // File controller
+        String[] fileCmd = V5Engine.parseFileCommand(cmd);
+        if (fileCmd != null) { fileController(fileCmd[0], fileCmd[1]); return true; }
+        // Network check
+        if (V5Engine.isNetworkCheck(cmd)) { networkCheck(); return true; }
+        // IoT presets
+        String preset = V5Engine.iotPreset(cmd);
+        if (preset != null) { iotPreset(preset); return true; }
+        // Sentry lite
+        if (V5Engine.isSentry(cmd)) { sentryLite(); return true; }
+        // Self-evolution lite: naya command
+        String[] newCmd = V5Engine.parseNewCommand(cmd);
+        if (newCmd != null) {
+            if (newCmd[0].isEmpty()) {
+                reply("Format aise bolo, Sir: \"naya command banao, jab main bolu "
+                        + "study time to padhai mode chalao\".");
+            } else {
+                memory.saveCustomCommand(newCmd[0], newCmd[1]);
+                reply("Naya command seekh liya aur test ke liye taiyaar hai, Sir. "
+                        + "Ab \"" + newCmd[0] + "\" bolo, main \"" + newCmd[1]
+                        + "\" karunga.");
+            }
+            return true;
+        }
+        return false;
+    }
+
+    private void activateMode(V5Engine.Mode mode) {
+        prefs().edit().putString("workspace_mode", mode.id).apply();
+        StringBuilder extra = new StringBuilder();
+        // Volume
+        if (mode.volumePercent >= 0) {
+            AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
+            if (am != null) {
+                int max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+                am.setStreamVolume(AudioManager.STREAM_MUSIC,
+                        Math.round(max * mode.volumePercent / 100f), 0);
+            }
+        }
+        // Brightness (sirf is app ki window ki, system permission nahi chahiye)
+        if (mode.brightness >= 0) {
+            android.view.WindowManager.LayoutParams lp = getWindow().getAttributes();
+            lp.screenBrightness = mode.brightness;
+            getWindow().setAttributes(lp);
+        }
+        // DND: permission ho tabhi, warna saaf batao
+        if (mode.dnd) {
+            NotificationManager nm =
+                    (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+            if (nm != null && nm.isNotificationPolicyAccessGranted()) {
+                nm.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_PRIORITY);
+                extra.append(" DND ON kar diya.");
+            } else {
+                extra.append(" DND ke liye phone Settings me JARVIS ko "
+                        + "\"Do Not Disturb access\" dena hoga, wo abhi nahi mila.");
+            }
+        }
+        if (stateChip != null) stateChip.setText(mode.label);
+        reply(mode.reply + extra);
+        for (String app : mode.apps) {
+            if (openAppByName(app)) break;
+        }
+    }
+
+    private int batteryPercentV5() {
+        Intent i = registerReceiver(null,
+                new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+        if (i == null) return -1;
+        int level = i.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
+        int scale = i.getIntExtra(BatteryManager.EXTRA_SCALE, 100);
+        return level < 0 ? -1 : Math.round(level * 100f / scale);
+    }
+
+    private void statusBriefing() {
+        String time = new SimpleDateFormat("EEEE, h:mm a", Locale.ENGLISH)
+                .format(new Date());
+        StatFs fs = new StatFs(Environment.getDataDirectory().getPath());
+        long freeGb = fs.getAvailableBytes() / (1024L * 1024 * 1024);
+        int hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
+        String text = "Status briefing, Sir. " + time + ". Battery "
+                + batteryPercentV5() + "%. Storage free " + freeGb + " GB. "
+                + "Mode: " + prefs().getString("workspace_mode", "normal") + ". "
+                + "Yaadein: " + memory.factCount() + ". Tasks pending: "
+                + center.tasks().size() + ". "
+                + V5Engine.suggestion(hour, batteryPercentV5(),
+                        center.tasks().size(),
+                        prefs().getString("workspace_mode", "normal"));
+        reply(text);
+    }
+
+    private void mediaKey(String action) {
+        AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
+        if (am == null) { reply("Media control nahi mila, Sir."); return; }
+        int code;
+        String label;
+        switch (action) {
+            case "next": code = KeyEvent.KEYCODE_MEDIA_NEXT; label = "Agla gaana"; break;
+            case "previous": code = KeyEvent.KEYCODE_MEDIA_PREVIOUS; label = "Pichhla gaana"; break;
+            case "pause": code = KeyEvent.KEYCODE_MEDIA_PAUSE; label = "Music rok diya"; break;
+            default: code = KeyEvent.KEYCODE_MEDIA_PLAY; label = "Music chala diya"; break;
+        }
+        long now = SystemClock.uptimeMillis();
+        am.dispatchMediaKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_DOWN, code, 0));
+        am.dispatchMediaKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_UP, code, 0));
+        reply(label + ", Sir. (Jo music app chal raha hai, usi par lagega.)");
+    }
+
+    private PendingIntent timerPending(boolean create) {
+        Intent i = new Intent(this, ReminderReceiver.class);
+        i.putExtra(ReminderReceiver.EXTRA_TEXT, "Timer khatm ho gaya, Sir!");
+        int flags = PendingIntent.FLAG_IMMUTABLE
+                | (create ? PendingIntent.FLAG_UPDATE_CURRENT
+                          : PendingIntent.FLAG_NO_CREATE);
+        return PendingIntent.getBroadcast(this, 777001, i, flags);
+    }
+
+    private void startQuickTimer(long seconds) {
+        AlarmManager am = (AlarmManager) getSystemService(ALARM_SERVICE);
+        long trigger = System.currentTimeMillis() + seconds * 1000;
+        boolean exact = true;
+        if (am != null) {
+            try {
+                if (Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms()) {
+                    am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,
+                            trigger, timerPending(true));
+                } else {
+                    exact = false;
+                    am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,
+                            trigger, timerPending(true));
+                }
+            } catch (SecurityException e) {
+                exact = false;
+                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,
+                        trigger, timerPending(true));
+            }
+        }
+        reply(V5Engine.timerLabel(seconds) + " ka timer laga diya, Sir. "
+                + "Khatm hote hi notification aayega."
+                + (exact ? "" : " Exact alarm permission nahi hai, "
+                        + "thoda late ho sakta hai."));
+    }
+
+    private void cancelQuickTimer() {
+        AlarmManager am = (AlarmManager) getSystemService(ALARM_SERVICE);
+        PendingIntent pi = timerPending(false);
+        if (am != null && pi != null) am.cancel(pi);
+    }
+
+    private List<File> searchFiles(String query) {
+        List<File> hits = new ArrayList<>();
+        String q = query.toLowerCase(Locale.ROOT).trim();
+        File[] roots = {
+                Environment.getExternalStoragePublicDirectory(
+                        Environment.DIRECTORY_DOWNLOADS),
+                Environment.getExternalStoragePublicDirectory(
+                        Environment.DIRECTORY_DOCUMENTS),
+                Environment.getExternalStoragePublicDirectory(
+                        Environment.DIRECTORY_DCIM),
+                Environment.getExternalStoragePublicDirectory(
+                        Environment.DIRECTORY_PICTURES),
+                getExternalFilesDir(null),
+        };
+        for (File root : roots) {
+            if (root != null) collectFiles(root, q, hits, 0);
+            if (hits.size() >= 10) break;
+        }
+        return hits;
+    }
+
+    private void collectFiles(File dir, String q, List<File> hits, int depth) {
+        if (depth > 3 || hits.size() >= 10) return;
+        File[] kids;
+        try { kids = dir.listFiles(); } catch (Exception e) { return; }
+        if (kids == null) return;
+        for (File f : kids) {
+            if (f.getName().toLowerCase(Locale.ROOT).contains(q)) hits.add(f);
+            if (hits.size() >= 10) return;
+            if (f.isDirectory() && !f.getName().startsWith("."))
+                collectFiles(f, q, hits, depth + 1);
+        }
+    }
+
+    private void fileController(String action, String arg) {
+        if (action.equals("undo")) {
+            String from = prefs().getString("file_undo_from", "");
+            String to = prefs().getString("file_undo_to", "");
+            if (from.isEmpty() || !new File(from).exists()) {
+                reply("Undo karne ke liye kuch nahi hai, Sir.");
+                return;
+            }
+            boolean ok = new File(from).renameTo(new File(to));
+            if (ok) prefs().edit().remove("file_undo_from")
+                    .remove("file_undo_to").apply();
+            reply(ok ? "File wapas le aaya, Sir: " + new File(to).getName()
+                    : "Undo nahi ho paya, Sir.");
+            return;
+        }
+        String query = arg;
+        String newName = null;
+        if (action.equals("rename")) {
+            String[] parts = arg.split(" -> ");
+            query = parts[0];
+            newName = parts.length > 1 ? parts[1] : null;
+        }
+        List<File> hits = searchFiles(query);
+        if (hits.isEmpty()) {
+            reply("\"" + query + "\" naam ki file Downloads/Documents/DCIM me "
+                    + "nahi mili, Sir. Android ki permission ki wajah se main "
+                    + "har folder nahi dekh sakta.");
+            return;
+        }
+        if (action.equals("find")) {
+            StringBuilder sb = new StringBuilder(hits.size() + " file mili, Sir:\n");
+            for (File f : hits) sb.append("• ").append(f.getName())
+                    .append(" (").append(f.getParentFile() != null
+                            ? f.getParentFile().getName() : "").append(")\n");
+            reply(sb.toString().trim());
+            return;
+        }
+        File target = hits.get(0);
+        final String finalNewName = newName;
+        new AlertDialog.Builder(this)
+                .setTitle("Confirm karo, Sir")
+                .setMessage(action + " karun?\n" + target.getAbsolutePath())
+                .setPositiveButton("Haan", (d, w) -> {
+                    try {
+                        if (action.equals("delete")) {
+                            File trashDir = new File(getExternalFilesDir(null),
+                                    ".jarvis_trash");
+                            //noinspection ResultOfMethodCallIgnored
+                            trashDir.mkdirs();
+                            File dest = new File(trashDir, target.getName());
+                            if (target.renameTo(dest)) {
+                                prefs().edit()
+                                        .putString("file_undo_from",
+                                                dest.getAbsolutePath())
+                                        .putString("file_undo_to",
+                                                target.getAbsolutePath()).apply();
+                                reply("File delete kar di, Sir. Galti ho to "
+                                        + "\"undo karo\" bolna, wapas le aaunga.");
+                            } else reply("Delete nahi ho paya, Sir. Permission ki dikkat hai.");
+                        } else if (action.equals("copy")) {
+                            File dest = new File(target.getParentFile(),
+                                    "copy_" + target.getName());
+                            try (FileInputStream in = new FileInputStream(target);
+                                 FileOutputStream out = new FileOutputStream(dest)) {
+                                byte[] buf = new byte[8192];
+                                int n;
+                                while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                            }
+                            reply("Copy bana di, Sir: " + dest.getName());
+                        } else if (action.equals("rename") && finalNewName != null) {
+                            String name = finalNewName.replaceAll("\\s+", "_");
+                            int dot = target.getName().lastIndexOf('.');
+                            if (dot > 0 && !name.contains("."))
+                                name += target.getName().substring(dot);
+                            File dest = new File(target.getParentFile(), name);
+                            reply(target.renameTo(dest)
+                                    ? "Naam badal diya, Sir: " + name
+                                    : "Naam nahi badla, Sir. Permission ki dikkat hai.");
+                        }
+                    } catch (Exception e) {
+                        reply("File ka kaam nahi hua, Sir: " + e.getMessage());
+                    }
+                })
+                .setNegativeButton("Nahi", (d, w) -> reply("Theek hai, Sir. Kuch nahi kiya."))
+                .show();
+    }
+
+    private void networkCheck() {
+        StringBuilder sb = new StringBuilder();
+        ConnectivityManager cm =
+                (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+        boolean online = false;
+        String type = "nahi hai";
+        if (cm != null && cm.getActiveNetwork() != null) {
+            NetworkCapabilities cap =
+                    cm.getNetworkCapabilities(cm.getActiveNetwork());
+            if (cap != null) {
+                online = cap.hasCapability(
+                        NetworkCapabilities.NET_CAPABILITY_INTERNET);
+                if (cap.hasTransport(NetworkCapabilities.TRANSPORT_WIFI))
+                    type = "Wi-Fi";
+                else if (cap.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR))
+                    type = "Mobile data";
+            }
+        }
+        sb.append("Network: ").append(type).append(". Internet: ")
+                .append(online ? "hai" : "nahi hai").append(".");
+        try {
+            WifiManager wm = (WifiManager) getApplicationContext()
+                    .getSystemService(WIFI_SERVICE);
+            if (wm != null && wm.isWifiEnabled()) {
+                WifiInfo info = wm.getConnectionInfo();
+                if (info != null && info.getSSID() != null
+                        && !info.getSSID().contains("unknown")) {
+                    int level = WifiManager.calculateSignalLevel(info.getRssi(), 5);
+                    sb.append(" Wi-Fi naam: ").append(info.getSSID())
+                            .append(", signal ").append(level + 1).append("/5.");
+                }
+            }
+        } catch (Exception ignored) { }
+        reply(sb.toString() + " Ping test kar raha hoon...");
+        new Thread(() -> {
+            long start = System.currentTimeMillis();
+            String result;
+            try (Socket socket = new Socket()) {
+                socket.connect(new InetSocketAddress("8.8.8.8", 53), 3000);
+                result = "Ping OK, Sir. " + (System.currentTimeMillis() - start)
+                        + " millisecond lage.";
+            } catch (Exception e) {
+                result = "Ping fail ho gaya, Sir. Internet kamzor ya band lagta hai.";
+            }
+            String finalResult = result;
+            runOnUiThread(() -> reply(finalResult));
+        }).start();
+    }
+
+    private void iotPreset(String preset) {
+        String url = prefs().getString("iot_webhook", "").trim();
+        if (url.isEmpty()) {
+            reply("Room preset ke liye pehle Settings me Home Assistant webhook "
+                    + "URL dalna hoga, Sir. Bina setup ke main jhootha \"ho gaya\" "
+                    + "nahi bolunga.");
+            return;
+        }
+        reply(preset + " preset bhej raha hoon, Sir...");
+        new Thread(() -> {
+            String result;
+            try {
+                HttpURLConnection conn =
+                        (HttpURLConnection) new URL(url).openConnection();
+                conn.setRequestMethod("POST");
+                conn.setConnectTimeout(5000);
+                conn.setReadTimeout(5000);
+                conn.setDoOutput(true);
+                conn.setRequestProperty("Content-Type", "application/json");
+                conn.getOutputStream().write(V5Engine.iotPayload(preset)
+                        .getBytes(StandardCharsets.UTF_8));
+                int code = conn.getResponseCode();
+                result = code >= 200 && code < 300
+                        ? preset + " preset lag gaya, Sir."
+                        : "Preset nahi laga, Sir. Server ne " + code + " jawab diya.";
+            } catch (Exception e) {
+                result = "Preset nahi bheja gaya, Sir: " + e.getMessage();
+            }
+            String finalResult = result;
+            runOnUiThread(() -> reply(finalResult));
+        }).start();
+    }
+
+    private void sentryLite() {
+        prefs().edit().putString("workspace_mode", "security").apply();
+        setTorch(true);
+        String note = "Sentry lite ON, Sir. Torch jala di hai, volume full hai. "
+                + "Saaf baat: phone band screen par galat unlock ya motion pakadne "
+                + "ki permission Android mujhe nahi deta, isliye uska vaada nahi "
+                + "karunga. App khula rakho to main chaukanna rahunga. "
+                + "Band karne ke liye \"normal mode\" bolo.";
+        reply(note);
     }
 
     private boolean handleV4Command(String cmd, String s) {

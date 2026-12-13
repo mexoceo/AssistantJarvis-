@@ -3,6 +3,37 @@
 Mexo ka personal JARVIS assistant — **phone ke liye bhi, PC ke liye bhi.**
 Hinglish samajhta hai, gehri **male** awaaz me bolta hai, sab kuch free hai.
 
+## v5.0 — Workspace modes, Cerebro memory, timer/media/file/network (phone + PC)
+
+Feature ideas AbuZar-Ansarii/Ultron (MIT, README ke hisaab se) ke feature
+list se inspired hain; code poora apna original likha hai, unka code copy
+nahi kiya. Mapping: `V5_FEATURE_MAPPING.md`, test report: `TEST_REPORT.md`.
+
+Phone naye commands (sab offline-first, [OFFLINE]/[ONLINE] tag ke saath):
+- Modes: `coding mode`, `gaming mode`, `padhai mode`, `chill mode`,
+  `security mode`, `normal mode`, `kaunsa mode chal raha hai`
+- Cerebro recall: `recall karo college` — matlab se milti yaad dhundhta hai
+- `status briefing batao`, `aage kya karu`
+- Voice warp: `voice warp 80 karo`, `awaaz aur gehri karo`, `test voice sunao`
+  (Settings me bhi warp button)
+- Media: `agla gaana`, `pichhla gaana`, `gaana roko`, `music chalao`
+- Timer: `5 minute ka timer lagao`, `timer band karo`
+- File: `file dhundho report`, `file delete karo <naam>` (confirm + undo),
+  `file ka naam badlo report se final`, `undo karo`
+- `clipboard padho`, `clipboard saaf karo`
+- `network check karo` — Wi-Fi naam/signal + ping
+- IoT: Settings me Home Assistant webhook URL dalo, phir `room crimson karo`
+  (cyan/amber/stealth bhi). Bina setup ke fake success nahi bolega.
+- `sentry mode` — torch + chaukanna, limit saaf batata hai
+- `naya command banao jab main bolu study time to padhai mode chalao`
+
+PC naye commands: wahi modes/recall/timer/media/IoT, plus
+`network audit`, `process list batao`, `process band karo <naam>` (confirm),
+`git status batao`, `file delete karo <naam>` + `undo karo`,
+`voice intensity 80` (config.json me `voice_intensity`, `iot_webhook`).
+
+Tests: `bash tests/run_tests.sh` — Java 75 + PC 42 tests.
+
 ## Phone (Android app)
 
 - Bada mic button dabao aur bolo, ya neeche type karo.
