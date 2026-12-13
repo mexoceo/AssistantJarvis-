@@ -10,10 +10,12 @@ javac -encoding UTF-8 -d /tmp/jarvis-test-classes \
   phone/src/com/mexo/jarvis/V6Engine.java \
   phone/src/com/mexo/jarvis/CommandParser.java \
   phone/src/com/mexo/jarvis/DualCharacter.java \
-  tests/TestV5.java tests/TestV6.java tests/TestV7.java
+  phone/src/com/mexo/jarvis/PcMirror.java \
+  tests/TestV5.java tests/TestV6.java tests/TestV7.java tests/TestV8.java
 java -cp /tmp/jarvis-test-classes TestV5
 java -cp /tmp/jarvis-test-classes TestV6
 java -cp /tmp/jarvis-test-classes TestV7
+java -cp /tmp/jarvis-test-classes TestV8
 echo "== PC mock tests =="
 python3 tests/test_pc_v5.py
 python3 tests/test_pc_v6.py

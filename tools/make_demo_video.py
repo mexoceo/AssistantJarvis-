@@ -29,8 +29,8 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 # EDITABLE: test result lines (exact numbers yahan badlo, phir script chalao)
 # --------------------------------------------------------------------------
 TEST_LINES = [
-    "344 tests pass, 0 fail",
-    "Java 165 + PC 179",
+    "377 tests pass, 0 fail",
+    "Java 198 + PC 179",
     "Offline kaam bina API",
     "API sirf online search par",
 ]
@@ -40,7 +40,7 @@ W, H = 720, 1280
 FPS = 24
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-OUT = os.path.join(ROOT, "Ultron-Demo.mp4")
+OUT = os.path.join(ROOT, "Phone-PC-Mirror-Demo.mp4")
 
 # Colours — graphite + crimson command centre
 BG_TOP = (10, 10, 14)
@@ -94,6 +94,14 @@ def FM(size):       # mono bold
 # tag: "OFFLINE" / "ONLINE" / None
 # --------------------------------------------------------------------------
 SCENES = [
+    ("female", "Setup - API key", "Pehli baar app khula",
+     "Mexo, pehle apni Gemini API key Settings me dal do.",
+     "OFFLINE", "INITIALISE  •  key dots me chhupi  •  aakhri 4 akshar",
+     "Pehli baar app khula. Mexo, pehle apni Gemini A P I key dal do.", 4.6),
+    ("female", "PC jaisa phone", "Actions batao",
+     "PC wale 23 actions phone par bhi hain, Mexo.",
+     "OFFLINE", "SYSTEM TELEMETRY  •  MEMORY/SKILLS  •  ACTIVITY LOG",
+     "Actions batao. P C wale twenty three actions phone par bhi hain.", 4.4),
     ("female", "Love - female first", "Hey Love, aaj bahut thak gaya hu",
      "Mexo, aaram kar lo. Main yahin hu aapke paas.", "OFFLINE",
      "love is speaking  •  alag memory",

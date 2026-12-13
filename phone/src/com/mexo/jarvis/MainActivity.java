@@ -147,6 +147,7 @@ public class MainActivity extends Activity {
     private TextView systemsView;
     private TextView statusPanelView;
     private TextView tasksView;
+    private TextView memoryPanelView;
     private TextView briefingView;
     private TextView footerView;
     private boolean showRoutines = false;
@@ -232,6 +233,9 @@ public class MainActivity extends Activity {
                 ? "Gemini connected hai."
                 : "Sawaal-jawab ke liye Settings me free Gemini API key dalo."));
         setHudState(HudRingView.State.IDLE);
+        if (!store.hasApiKey()) {
+            uiHandler.postDelayed(this::showFirstRunSetup, 900);
+        }
         uiHandler.post(clockTick);
         scheduleAllRoutines();
         restoreRemoteDashboard();
@@ -352,7 +356,7 @@ public class MainActivity extends Activity {
         titleBox.addView(title);
         TextView subtitle = new TextView(this);
         subtitleView = subtitle;
-        subtitle.setText("v7.0 · DUAL CHARACTER · Created by Mexo");
+        subtitle.setText("v8.0 · PC MIRROR · Created by Mexo");
         subtitle.setTextColor(MUTED);
         subtitle.setTextSize(10);
         subtitle.setTypeface(Typeface.MONOSPACE);
@@ -382,6 +386,14 @@ public class MainActivity extends Activity {
         Button setup = hudButton("⚙ SETUP", false);
         setup.setOnClickListener(v -> showSettings());
         topRow.addView(setup);
+        Button apiKeyBtn = hudButton("🔑 API KEY", false);
+        apiKeyBtn.setOnClickListener(v -> showApiKeySettings());
+        LinearLayout.LayoutParams apiLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        apiLp.leftMargin = dp(8);
+        apiKeyBtn.setLayoutParams(apiLp);
+        topRow.addView(apiKeyBtn);
         Button controls = hudButton("CONTROLS", false);
         controls.setOnClickListener(v -> showControls());
         LinearLayout.LayoutParams controlsLp = new LinearLayout.LayoutParams(
@@ -617,7 +629,7 @@ public class MainActivity extends Activity {
         root.addView(quickScroll);
 
         // SYSTEMS gauges.
-        LinearLayout systems = panel("SYSTEMS", "LIVE");
+        LinearLayout systems = panel("SYSTEM TELEMETRY", "LIVE");
         systemsView = panelBody(13);
         systems.addView(systemsView);
         root.addView(systems);
@@ -627,6 +639,35 @@ public class MainActivity extends Activity {
         statusPanelView = panelBody(13);
         status.addView(statusPanelView);
         root.addView(status);
+
+        // MEMORY / SKILLS panel (PC left panel jaisa, phone par stack).
+        LinearLayout memPanel = panel("MEMORY / SKILLS", "PC");
+        memoryPanelView = panelBody(13);
+        memPanel.addView(memoryPanelView);
+        LinearLayout memBtns = new LinearLayout(this);
+        memBtns.setOrientation(LinearLayout.HORIZONTAL);
+        memBtns.setPadding(dp(12), 0, dp(12), dp(12));
+        Button memBtn = hudButton("🧠 MEMORY", false);
+        memBtn.setOnClickListener(v -> handleCommand("meri yaadein batao"));
+        memBtns.addView(memBtn);
+        Button skillsBtn = hudButton("SKILLS", false);
+        LinearLayout.LayoutParams skLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        skLp.leftMargin = dp(8);
+        skillsBtn.setLayoutParams(skLp);
+        skillsBtn.setOnClickListener(v -> handleCommand("actions batao"));
+        memBtns.addView(skillsBtn);
+        Button apiBtn2 = hudButton("🔑 API KEY SETTINGS", false);
+        LinearLayout.LayoutParams akLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        akLp.leftMargin = dp(8);
+        apiBtn2.setLayoutParams(akLp);
+        apiBtn2.setOnClickListener(v -> showApiKeySettings());
+        memBtns.addView(apiBtn2);
+        memPanel.addView(memBtns);
+        root.addView(memPanel);
 
         // TASKS / ROUTINES.
         LinearLayout tasks = panel("TASKS / ROUTINES", "");
@@ -661,7 +702,7 @@ public class MainActivity extends Activity {
         root.addView(briefing);
 
         // COMMUNICATIONS log.
-        LinearLayout comms = panel("COMMUNICATIONS", "LOG");
+        LinearLayout comms = panel("ACTIVITY LOG", "LOG");
         scroll = new ScrollView(this);
         scroll.setLayoutParams(new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(240)));
@@ -675,10 +716,10 @@ public class MainActivity extends Activity {
         root.addView(comms);
 
         // COMMAND input deck.
-        LinearLayout command = panel("COMMAND", "INPUT");
+        LinearLayout command = panel("COMMAND INPUT", "INPUT");
         TextView dropHint = panelBody(12);
         dropHint.setTextColor(MUTED);
-        dropHint.setText("Created by Mexo. File attach karke summarize/pooch sakte ho. "
+        dropHint.setText("FILE UPLOAD · Created by Mexo. File attach karke summarize/pooch sakte ho. "
                 + "Text, code, CSV, JSON, photo chalegi.");
         command.addView(dropHint);
         LinearLayout row = new LinearLayout(this);
@@ -847,10 +888,19 @@ public class MainActivity extends Activity {
                         + " baatein · " + (memory == null ? 0 : memory.historyCount()) + " lines\n"
                         + "REMOTE    " + (remoteDashboard != null && remoteDashboard.isRunning()
                         ? "ON · " + remoteUrl() : "OFF"));
+        if (memoryPanelView != null) {
+            memoryPanelView.setText(
+                    "CHARACTER  " + characterDisplayName()
+                    + (isFemaleCharacter() ? " (female, pehle)" : " (male)") + "\n"
+                    + "MEMORY     " + (memory == null ? 0 : memory.factCount())
+                    + " baatein · " + (memory == null ? 0 : memory.historyCount()) + " lines\n"
+                    + "SKILLS     " + PcMirror.actionCount() + " PC actions phone par\n"
+                    + "API KEY    " + PcMirror.keyStatus(store == null ? "" : store.getApiKey()));
+        }
         footerView.setText("ENGINE " + engine + "  ·  MIC "
                 + (liveVoice != null && liveVoice.isRunning() ? "LIVE"
                 : listening ? "ACTIVE" : "READY")
-                + "  ·  JARVIS v4.3 · Created by Mexo");
+                + "  ·  JARVIS v8.0 PC MIRROR · Created by Mexo");
     }
 
     private String networkLabel() {
@@ -1048,6 +1098,217 @@ public class MainActivity extends Activity {
     }
 
     // ---------------- Settings ----------------
+
+    // ---------------- v8.0 PC Mirror: setup + API key ----------------
+
+    private EditText keyField(String hint) {
+        EditText e = new EditText(this);
+        e.setHint(hint);
+        e.setInputType(InputType.TYPE_CLASS_TEXT
+                | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        e.setSingleLine(true);
+        return e;
+    }
+
+    private Button showHideButton(EditText field) {
+        Button b = smallButton("Show");
+        b.setOnClickListener(v -> {
+            boolean shown = (field.getInputType()
+                    & InputType.TYPE_TEXT_VARIATION_PASSWORD) == 0;
+            field.setInputType(InputType.TYPE_CLASS_TEXT | (shown
+                    ? InputType.TYPE_TEXT_VARIATION_PASSWORD
+                    : InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD));
+            b.setText(shown ? "Show" : "Hide");
+            field.setSelection(field.getText().length());
+        });
+        return b;
+    }
+
+    /** PC jaisi pehli setup screen: key na ho to Love maangti hai. */
+    private void showFirstRunSetup() {
+        if (store.hasApiKey() || isFinishing()) return;
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(10), dp(20), 0);
+        TextView msg = new TextView(this);
+        msg.setText(PcMirror.setupMessage(femaleName())
+                + "\n\nFree key yahan se milti hai: aistudio.google.com/apikey"
+                + "\nKey sirf is phone me encrypted save hogi.");
+        msg.setTextSize(15);
+        box.addView(msg);
+        EditText keyInput = keyField("Paste Gemini API key");
+        box.addView(keyInput);
+        box.addView(showHideButton(keyInput));
+        EditText eleven = keyField("ElevenLabs key (optional, khaali chalega)");
+        box.addView(eleven);
+        TextView status = new TextView(this);
+        status.setText(PcMirror.keyStatus(store.getApiKey()));
+        status.setPadding(0, dp(8), 0, 0);
+        box.addView(status);
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("▸ INITIALISE SYSTEMS")
+                .setView(box)
+                .setPositiveButton("INITIALISE", null)
+                .setNegativeButton("Baad me (offline chalega)", null)
+                .create();
+        dialog.setOnShowListener(d -> dialog.getButton(
+                AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            String key = keyInput.getText().toString().trim();
+            String err = PcMirror.validateKey(key);
+            if (err != null) {
+                status.setText(err);
+                return;
+            }
+            store.saveApiKey(key);
+            String el = eleven.getText().toString().trim();
+            if (!el.isEmpty()) store.saveSecret("elevenlabs", el);
+            GeminiClient.warmUp(key);
+            updateClockAndSystems();
+            dialog.dismiss();
+            reply("Key lag gayi, Mexo. Ab main aap se baat kar sakti hu. "
+                    + "Bolo, kya karna hai?");
+        }));
+        dialog.show();
+        speak(PcMirror.setupMessage(femaleName()));
+    }
+
+    /** PC jaisa 🔑 API KEY SETTINGS panel. */
+    private void showApiKeySettings() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(10), dp(20), 0);
+        TextView status = new TextView(this);
+        status.setText("Gemini: " + PcMirror.keyStatus(store.getApiKey())
+                + "\nKey sirf is phone me encrypted hai, GitHub/code me kabhi nahi jati.");
+        status.setTextSize(14);
+        box.addView(status);
+        EditText keyInput = keyField("Nayi Gemini API key paste karo");
+        box.addView(keyInput);
+        box.addView(showHideButton(keyInput));
+        EditText eleven = keyField(store.hasSecret("elevenlabs")
+                ? "ElevenLabs key lagi hai (badalne ke liye nayi dalo)"
+                : "ElevenLabs key (optional)");
+        box.addView(eleven);
+        AlertDialog.Builder builder = new AlertDialog.Builder(this)
+                .setTitle("🔑 API KEY SETTINGS")
+                .setView(box)
+                .setPositiveButton("SAVE KEY", null)
+                .setNegativeButton("Band karo", null);
+        if (store.hasApiKey()) {
+            builder.setNeutralButton("Key hatao", (d, w) -> {
+                store.clearApiKey();
+                updateClockAndSystems();
+                Toast.makeText(this, "Key hata di gayi", Toast.LENGTH_SHORT).show();
+            });
+        }
+        AlertDialog dialog = builder.create();
+        dialog.setOnShowListener(d -> dialog.getButton(
+                AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            String key = keyInput.getText().toString().trim();
+            String el = eleven.getText().toString().trim();
+            if (key.isEmpty() && el.isEmpty()) {
+                status.setText("Kuch dala hi nahi, Mexo. Key paste karo.");
+                return;
+            }
+            if (!key.isEmpty()) {
+                String err = PcMirror.validateKey(key);
+                if (err != null) {
+                    status.setText(err);
+                    return;
+                }
+                store.saveApiKey(key);
+                GeminiClient.warmUp(key);
+            }
+            if (!el.isEmpty()) store.saveSecret("elevenlabs", el);
+            updateClockAndSystems();
+            dialog.dismiss();
+            reply("Key save ho gayi, Mexo. Bina restart kiye chalegi. "
+                    + PcMirror.keyStatus(store.getApiKey()));
+        }));
+        dialog.show();
+    }
+
+    /** PC ke naye actions ke phone handler. True = sambhal liya. */
+    private boolean handlePcMirrorAction(String action, String cmd) {
+        routeTag = "[" + PcMirror.routeOf(action) + "]";
+        switch (action) {
+            case "api_key_settings":
+                reply("API key settings khol rahi hu, Mexo.");
+                showApiKeySettings();
+                return true;
+            case "action_list":
+                setBriefing(PcMirror.actionListText());
+                reply("PC wale " + PcMirror.actionCount()
+                        + " actions phone par bhi hain, Mexo. List BRIEFING panel me hai.");
+                return true;
+            case "flight_finder":
+                routeTag = "[ONLINE]";
+                if (store.hasApiKey()) {
+                    askGeminiWithSearch("Flight search madad: " + cmd
+                            + " — sasti flight ke options, price aur booking site batao, short Hinglish me.");
+                } else {
+                    openUrl("https://www.google.com/travel/flights?q="
+                            + Uri.encode(cmd), "Flight search khol diya, Mexo.");
+                }
+                return true;
+            case "game_updater":
+                try {
+                    startActivity(new Intent(Intent.ACTION_VIEW,
+                            Uri.parse("market://details?id=com.android.vending")));
+                } catch (Exception e) {
+                    openUrl("https://play.google.com/store/apps",
+                            "Play Store khol diya, Mexo. My apps me updates dekho.");
+                    return true;
+                }
+                reply("Play Store khol diya, Mexo. Profile > My apps me game/app updates dikhenge.");
+                return true;
+            case "notifications":
+                reply("Mexo, dusri apps ki notifications padhne ke liye Notification Access "
+                        + "permission chahiye, jo abhi ON nahi hai. Settings me jaakar "
+                        + "Notification access me JARVIS ko allow karo, phir main padh kar sunaungi. "
+                        + "Abhi ke liye upar se swipe karke notifications dekh lo.");
+                try {
+                    startActivity(new Intent(
+                            "android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"));
+                } catch (Exception ignored) { }
+                return true;
+            case "account_helper":
+                reply("Account madad, Mexo: password bhool gaye ho to usi app ke "
+                        + "'Forgot password' se reset karo, OTP kisi ko mat batao. "
+                        + "Batao kis account me dikkat hai, main step-by-step samjhaungi.");
+                return true;
+            case "dev_agent":
+                routeTag = "[ONLINE]";
+                if (store.hasApiKey()) {
+                    askGemini("Dev madad: " + cmd
+                            + " — Hinglish me step-by-step samjhao, code ho to chhota example do.");
+                } else {
+                    reply("Dev madad ke liye Gemini key chahiye, Mexo. "
+                            + "🔑 API KEY button se dal do.");
+                    showApiKeySettings();
+                }
+                return true;
+            case "social_manager":
+                reply("Social khol rahi hu, Mexo. Instagram, Telegram ya WhatsApp — "
+                        + "kis par jana hai bolo, wahi khol dungi.");
+                return true;
+            case "desktop":
+                Intent home = new Intent(Intent.ACTION_MAIN);
+                home.addCategory(Intent.CATEGORY_HOME);
+                home.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                try { startActivity(home); } catch (Exception ignored) { }
+                reply("Home screen dikha diya, Mexo.");
+                return true;
+            case "system_monitor":
+                updateClockAndSystems();
+                reply("System ki haalat upar SYSTEM TELEMETRY panel me hai, Mexo. "
+                        + "Battery " + batteryPercent() + " percent, network "
+                        + networkLabel() + ".");
+                return true;
+            default:
+                return false;
+        }
+    }
 
     private void showSettings() {
         LinearLayout box = new LinearLayout(this);
@@ -1341,7 +1602,7 @@ public class MainActivity extends Activity {
         box.addView(tgChannel);
 
         TextView charLabel = new TextView(this);
-        charLabel.setText("\nCharacter (v7.0 Dual)\nApp khulte hi female character pehle aati hai. "
+        charLabel.setText("\nCharacter (v8.0 PC Mirror)\nApp khulte hi female character pehle aati hai. "
                 + "Switch button ya voice se badlo: \"Jarvis ko bulao\" / \"Miss Mexo ko bulao\". "
                 + "Dono ki memory alag hai.");
         charLabel.setTextSize(13);
@@ -1357,7 +1618,7 @@ public class MainActivity extends Activity {
                 isFemaleCharacter() ? DualCharacter.MALE : DualCharacter.FEMALE, true));
         box.addView(charSwitchBtn);
         TextView aboutNote = new TextView(this);
-        aboutNote.setText("\nAbout\nULTRON + Miss Mexo v7.0 (JARVIS system) — Created by Mexo.\n"
+        aboutNote.setText("\nAbout\nULTRON + Love v8.0 PC Mirror (JARVIS system) — Created by Mexo.\n"
                 + "Mujhe Mexo ne banaya hai, Sir. Main Mexo ka personal JARVIS hu.");
         aboutNote.setTextSize(13);
         aboutNote.setPadding(0, dp(10), 0, dp(4));
@@ -2321,6 +2582,10 @@ public class MainActivity extends Activity {
                 return;
             }
         }
+
+        // v8.0 PC Mirror actions (flight, game update, notifications...)
+        String pcAction = PcMirror.parseAction(cmd);
+        if (pcAction != null && handlePcMirrorAction(pcAction, cmd)) return;
 
         try {
             // Shortcut sikhao: "jab main bolu study mode to YouTube pe lofi chalao"

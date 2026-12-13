@@ -3,6 +3,26 @@
 Mexo ka personal JARVIS assistant — **phone ke liye bhi, PC ke liye bhi.**
 Hinglish samajhta hai, gehri **male** awaaz me bolta hai, sab kuch free hai.
 
+## v8.0 — PC Mirror: PC wala same phone par
+
+PC Full package jaisa look, layout aur flow ab phone par bhi:
+- Pehli baar khule aur key na ho to PC jaisi setup screen: Love bolegi
+  "Mexo, pehle apni Gemini API key Settings me dal do", wahi key paste
+  karke **INITIALISE** dabao (ElevenLabs optional). Key dots me chhupi,
+  Show/Hide, status me sirf aakhri 4 akshar, save par bina restart chale.
+- Upar **🔑 API KEY** button aur MEMORY/SKILLS panel me
+  **🔑 API KEY SETTINGS** — PC jaisa hi.
+- Panels PC wale naam se: SYSTEM TELEMETRY, STATUS, MEMORY / SKILLS,
+  TASKS / ROUTINES, BRIEFING, ACTIVITY LOG, FILE UPLOAD, COMMAND INPUT.
+- PC ke **23 actions** phone barabar ke saath (`actions batao` bolo):
+  browser, phone settings, social, message, screen, file, reminder,
+  mausam, YouTube, code helper, dev madad, flight search, game/app
+  update check, home screen, notifications, account madad, open app,
+  briefing, background System ON, system monitor, web search.
+  Asal PC control phone par nahi hota — uski jagah phone control hai.
+- Female Love pehle, switch, alag memory, care, offline-first
+  [OFFLINE]/[ONLINE], fast voice, sab yaad — sab barkarar.
+
 ## v7.0 — Dual Character: Love (female, pehle) + ULTRON (male)
 
 App khulte hi **Love** aati hai — cyan holographic female silhouette

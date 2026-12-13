@@ -1,4 +1,4 @@
-# JARVIS v7.0 — Test Report
+# JARVIS v8.0 — Test Report
 
 Mexo ki shart: pehle proper test, phir APK. Ye report wahi hai.
 
@@ -12,10 +12,23 @@ Mexo ki shart: pehle proper test, phir APK. Ye report wahi hai.
 | PC v6 (naye features) | 61 | 0 |
 | PC memory khaas | 57 | 0 |
 | Java v7 (dual character) | 21 | 0 |
+| Java v8 (PC mirror) | 33 | 0 |
 | PC v7 (dual character) | 19 | 0 |
-| **Kul** | **344** | **0** |
+| **Kul** | **377** | **0** |
 
 Chalao: `bash tests/run_tests.sh`
+
+## v8.0 PC Mirror test
+- Setup screen logic: Love ka message, key validation (khaali/chhoti/
+  space wali reject, sahi pass), masking sirf aakhri 4 akshar.
+- 8 PC panel headings, 23 actions sab mapped phone barabar + route.
+- Naye command parse: flight [ONLINE], game update, notifications,
+  account madad, dev madad, api key settings, actions list.
+- Female-first, switch, care, creator Mexo, offline/online regression.
+- Build v8.0 versionCode 13, apksigner v2/v3 verify PASS.
+- Demo video: Phone-PC-Mirror-Demo.mp4 (demo label saaf, asal recording nahi).
+- Phone par hi test hoga: setup screen ka asal look, key dalke jawab,
+  notification access, flight search asal result.
 
 ## Kya test hua
 
@@ -86,3 +99,28 @@ par confirm hoga:
 - Demo video v7: pehla scene Love holographic look + switch scene,
   68 sec. Demo hai, asal recording nahi (emulator/device nahi tha).
 - Asal mic/female voice/asli look Mexo ke phone par confirm hoga.
+
+## PC Full (zip wala code + Love female) — 2026-12-14
+
+- Package: `Mexo-JARVIS-PC-Full.zip` (7.1 MB, 91 files) — Mark-LIV base code,
+  Ankit naam har jagah Mexo (grep ankit = 0), .git hata diya, config keys
+  khaali template (Mexo khud key dalega). GitHub par push NAHI kiya
+  (dusre ka code public repo me nahi dalna; LICENSE CC BY-NC attribution
+  package ke andar rakha hai).
+- Female "Love" pehle open: config character=female default, LoveHud
+  (cyan holographic silhouette, "love is speaking/thinking/listening",
+  TERMINATE, new/classic toggle, ⇄ JARVIS switch), soft female voice
+  (hi-IN-SwaraNeural rate -8% + Gemini Live Kore), alag
+  memory/female_memory.json + male_memory.json, care replies offline.
+- Bug fix: (1) setup par config overwrite se character/voice gayab ho jati
+  thi — ab purani config preserve; (2) main identity female-first naam
+  nahi leta tha — ab Love; (3) get_voice default male Charon tha — female
+  par Kore; (4) TTS me female voice guard har female awaaz ko male bana
+  deta tha — Love ke liye allow_female raasta; (5) purani memory me dusre
+  bande ki identity thi — Mexo se reset.
+- Test: py_compile 61/61 pass; character harness 26/26 pass (female-first,
+  switch voice, dual memory alag, secret save nahi, care, template keys
+  khaali, actions 23 present, UI Love default wiring).
+- Test nahi ho paya: asal GUI/mic/voice Mexo ke PC par hi confirm hoga
+  (yahan PyQt display/mic nahi); zip ka code run nahi kiya, sirf padha +
+  compile + apna harness chalaya.
