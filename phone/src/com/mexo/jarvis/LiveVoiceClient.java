@@ -17,7 +17,13 @@ import java.io.BufferedInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.InetSocketAddress;
 import java.net.Socket;
+import java.net.URL;
+import java.net.URLEncoder;
+import java.util.ArrayList;
+import java.util.List;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -42,12 +48,15 @@ public class LiveVoiceClient {
         void onToolCall(String id, String name, JSONObject args);
         void onError(String message);
         void onClosed();
+        void onModelDiscovered(String model);
     }
 
     private static final String HOST = "generativelanguage.googleapis.com";
     private static final String PATH =
             "/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent";
-    private static final String[] MODELS = {"gemini-4-live", "gemini-3.8-live"};
+    // v4.1: model naam guess nahi hota. Models list API se asal
+    // bidiGenerateContent (Live) model dhundha jata hai.
+    private static final int CONNECT_TIMEOUT_MS = 8000;
 
     private final Listener listener;
     private volatile boolean running = false;
@@ -62,6 +71,8 @@ public class LiveVoiceClient {
     private NoiseSuppressor noiseSuppressor;
     private final LinkedBlockingQueue<byte[]> playQueue = new LinkedBlockingQueue<>();
     private String apiKey;
+    private String cachedModel;
+    private String currentModel;
     private String voiceName;
     private String systemInstruction;
     private JSONArray tools;
@@ -74,9 +85,11 @@ public class LiveVoiceClient {
     public boolean isRunning() { return running; }
 
     public void start(String apiKey, String voiceName,
-                      String systemInstruction, JSONArray tools) {
+                      String systemInstruction, JSONArray tools,
+                      String cachedModel) {
         if (running) return;
         this.apiKey = apiKey;
+        this.cachedModel = cachedModel;
         this.voiceName = voiceName;
         this.systemInstruction = systemInstruction;
         this.tools = tools;
@@ -125,39 +138,156 @@ public class LiveVoiceClient {
 
     private void runSession() {
         Exception lastError = null;
-        for (String model : MODELS) {
+        // Status message sirf ek baar, repeat nahi.
+        listener.onStatus("LIVE connect ho raha hai...");
+        List<String> candidates;
+        try {
+            candidates = discoverLiveModels(apiKey);
+        } catch (Exception e) {
+            candidates = new ArrayList<>();
+            lastError = e;
+        }
+        if (cachedModel != null && candidates.contains(cachedModel)) {
+            candidates.remove(cachedModel);
+            candidates.add(0, cachedModel);
+        }
+        if (candidates.isEmpty()) {
+            running = false;
+            listener.onError("Live voice ka model is key par available nahi hai, Sir.");
+            listener.onClosed();
+            return;
+        }
+        int tries = Math.min(2, candidates.size());
+        for (int i = 0; i < tries; i++) {
             if (!running) return;
+            String model = candidates.get(i);
+            currentModel = model;
             setupDone = false;
             try {
-                listener.onStatus("LIVE connect ho raha hai (" + model + ")...");
                 connectSocket();
                 sendTextFrame(buildSetup(model).toString());
                 startPlayer();
-                readLoop(); // returns on close/error
+                readLoop(); // returns on close/error/timeout
                 if (!running) return;
                 if (setupDone) {
-                    listener.onError("Live session band ho gaya. Dobara LIVE dabao.");
+                    listener.onError("Live session band ho gaya, Sir.");
                     cleanup();
                     listener.onClosed();
                     return;
                 }
-                // Setup fail: try the fallback model once.
                 cleanupSocketOnly();
             } catch (Exception e) {
                 lastError = e;
+                boolean wasSetup = setupDone;
                 cleanupSocketOnly();
                 if (!running) return;
-                if (setupDone) break;
+                if (wasSetup) break;
             }
         }
         cleanup();
         if (running) {
             running = false;
-            listener.onError("Live voice connect nahi hua. Gemini key, internet "
-                    + "aur Live model access check karo."
-                    + (lastError == null ? "" : ""));
+            listener.onError("Live voice connect nahi hua, Sir. "
+                    + "Internet ya key check karo.");
             listener.onClosed();
         }
+    }
+
+    /** Models list API se Live (bidiGenerateContent) models dhundho. */
+    static List<String> discoverLiveModels(String apiKey) throws Exception {
+        URL url = new URL("https://" + HOST + "/v1beta/models?key="
+                + URLEncoder.encode(apiKey, "UTF-8") + "&pageSize=100");
+        HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+        conn.setRequestMethod("GET");
+        conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
+        conn.setReadTimeout(CONNECT_TIMEOUT_MS);
+        conn.setRequestProperty("x-goog-api-key", apiKey);
+        int code = conn.getResponseCode();
+        InputStream stream = code >= 200 && code < 300
+                ? conn.getInputStream() : conn.getErrorStream();
+        String body = "";
+        if (stream != null) {
+            ByteArrayOutputStream buf = new ByteArrayOutputStream();
+            byte[] chunk = new byte[8192];
+            int n;
+            while ((n = stream.read(chunk)) != -1) buf.write(chunk, 0, n);
+            body = buf.toString("UTF-8");
+        }
+        if (code < 200 || code >= 300) {
+            throw new Exception("Models list HTTP " + code);
+        }
+        return pickLiveModels(new JSONObject(body).optJSONArray("models"));
+    }
+
+    /** Pure selection logic (mock test ke liye). Sirf wahi model jo
+     *  supportedGenerationMethods me bidiGenerateContent rakhta ho. */
+    static List<String> pickLiveModels(JSONArray models) {
+        List<String> out = new ArrayList<>();
+        if (models == null) return out;
+        for (int i = 0; i < models.length(); i++) {
+            JSONObject m = models.optJSONObject(i);
+            if (m == null) continue;
+            String name = m.optString("name", "");
+            if (name.startsWith("models/")) name = name.substring(7);
+            JSONArray methods = m.optJSONArray("supportedGenerationMethods");
+            boolean live = false;
+            if (methods != null) {
+                for (int j = 0; j < methods.length(); j++) {
+                    if ("bidiGenerateContent".equals(methods.optString(j))) {
+                        live = true;
+                        break;
+                    }
+                }
+            }
+            if (live && !name.isEmpty() && !out.contains(name)) out.add(name);
+        }
+        out.sort((a, b) -> {
+            int byVersion = compareVersion(versionOf(b), versionOf(a));
+            if (byVersion != 0) return byVersion;
+            return Integer.compare(liveRank(a), liveRank(b));
+        });
+        return out;
+    }
+
+    private static int liveRank(String name) {
+        String n = name.toLowerCase();
+        int rank = 0;
+        if (n.contains("native-audio")) rank -= 2;
+        if (n.contains("preview") || n.contains("exp")) rank += 1;
+        if (n.contains("lite")) rank += 1;
+        return rank;
+    }
+
+    static int[] versionOf(String name) {
+        List<Integer> nums = new ArrayList<>();
+        StringBuilder cur = new StringBuilder();
+        for (char c : name.toCharArray()) {
+            if (Character.isDigit(c)) {
+                cur.append(c);
+            } else if (c == '.' && cur.length() > 0) {
+                nums.add(Integer.parseInt(cur.toString()));
+                cur.setLength(0);
+            } else if (cur.length() > 0) {
+                nums.add(Integer.parseInt(cur.toString()));
+                cur.setLength(0);
+                break;
+            }
+        }
+        if (cur.length() > 0) nums.add(Integer.parseInt(cur.toString()));
+        if (nums.isEmpty()) return new int[]{0};
+        int[] v = new int[nums.size()];
+        for (int i = 0; i < nums.size(); i++) v[i] = nums.get(i);
+        return v;
+    }
+
+    private static int compareVersion(int[] a, int[] b) {
+        int len = Math.max(a.length, b.length);
+        for (int i = 0; i < len; i++) {
+            int x = i < a.length ? a[i] : 0;
+            int y = i < b.length ? b[i] : 0;
+            if (x != y) return Integer.compare(x, y);
+        }
+        return 0;
     }
 
     private JSONObject buildSetup(String model) throws Exception {
@@ -193,8 +323,10 @@ public class LiveVoiceClient {
     }
 
     private void connectSocket() throws Exception {
-        socket = SSLSocketFactory.getDefault().createSocket(HOST, 443);
-        socket.setSoTimeout(0);
+        socket = SSLSocketFactory.getDefault().createSocket();
+        socket.connect(new InetSocketAddress(HOST, 443), CONNECT_TIMEOUT_MS);
+        // Setup complete hone tak 8 sec ki had; phir session khula rahega.
+        socket.setSoTimeout(CONNECT_TIMEOUT_MS);
         socket.setTcpNoDelay(true);
         in = new BufferedInputStream(socket.getInputStream(), 65536);
         out = socket.getOutputStream();
@@ -278,6 +410,11 @@ public class LiveVoiceClient {
             JSONObject root = new JSONObject(json);
             if (root.has("setupComplete")) {
                 setupDone = true;
+                try { if (socket != null) socket.setSoTimeout(0); }
+                catch (Exception ignored) { }
+                if (currentModel != null) {
+                    listener.onModelDiscovered(currentModel);
+                }
                 listener.onStatus("LIVE ready — bolo, main sun raha hoon.");
                 startRecorder();
                 return;

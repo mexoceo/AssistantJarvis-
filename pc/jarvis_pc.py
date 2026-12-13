@@ -98,6 +98,7 @@ _briefing_hook = None
 _capture_local = threading.local()
 START_TIME = time.time()
 _last_emotion = "neutral"
+_route_tag = "[OFFLINE]"  # v4.1: jawab ke saath dikhta hai, API lagi ya nahi
 _interrupt_event = threading.Event()
 _attached_path = ""
 _custom_depth = 0
@@ -218,7 +219,7 @@ def _speak_higgs(text: str) -> bool:
 
 def speak(text: str) -> None:
     """JARVIS ki awaaz. Text hamesha screen par bhi aata hai."""
-    print(f"JARVIS: {text}")
+    print(f"JARVIS {_route_tag}: {text}")
     captured = getattr(_capture_local, "lines", None)
     if captured is not None:
         captured.append(str(text))
@@ -1608,6 +1609,46 @@ def _live_voice_name() -> str:
     return {"jarvis": "Charon", "normal": "Orus"}.get(preset, "Fenrir")
 
 
+def pick_live_models(models) -> list:
+    """Sirf asal Live model: supportedGenerationMethods me
+    bidiGenerateContent ho. Naam guess kabhi nahi (v4.1)."""
+    out = []
+    for m in models or []:
+        if not isinstance(m, dict):
+            continue
+        name = str(m.get("name", ""))
+        if name.startswith("models/"):
+            name = name[7:]
+        methods = m.get("supportedGenerationMethods") or []
+        if "bidiGenerateContent" in methods and name and name not in out:
+            out.append(name)
+
+    def rank(name: str):
+        lower = name.lower()
+        r = 0
+        if "native-audio" in lower:
+            r -= 2
+        if "preview" in lower or "exp" in lower:
+            r += 1
+        if "lite" in lower:
+            r += 1
+        return (_version_of(name), -r)
+
+    out.sort(key=rank, reverse=True)
+    return out
+
+
+def discover_live_models(key: str) -> list:
+    """Models list API se Live models, 8 sec timeout. Fail = khaali list."""
+    url = ("https://generativelanguage.googleapis.com/v1beta/models?key="
+           + urllib.parse.quote(key) + "&pageSize=100")
+    req = urllib.request.Request(url, headers={"x-goog-api-key": key})
+    with urllib.request.urlopen(req, timeout=8) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+    return pick_live_models(data.get("models"))
+
+
+
 def start_live_voice() -> str:
     """Gemini Live: mic 16 kHz stream up, model 24 kHz stream down,
     barge-in ke saath. Optional deps: websockets + sounddevice."""
@@ -1623,8 +1664,20 @@ def start_live_voice() -> str:
         return ("Live voice ke liye ek baar ye install karo, Sir: "
                 "pip install websockets sounddevice — phir 'live voice chalu karo' bolo. "
                 "Tab tak push-to-talk chal raha hai.")
+    try:
+        models = discover_live_models(load_api_key())
+    except Exception:
+        models = []
+    cached = str(load_config().get("live_model", ""))
+    if cached in models:
+        models.remove(cached)
+        models.insert(0, cached)
+    if not models:
+        return ("Live voice ka model is key par available nahi hai, Sir. "
+                "Normal mic/text mode chal raha hai, wahi use karo.")
     _live_stop.clear()
-    _live_thread = threading.Thread(target=_live_voice_thread, daemon=True)
+    _live_thread = threading.Thread(target=_live_voice_thread,
+                                    args=(models[:2],), daemon=True)
     _live_thread.start()
     return ("Live voice chalu kar raha hoon, Sir. Bolo, main sunte hue jawab dunga; "
             "beech me rok bhi sakte ho. Band karne ke liye 'live band karo'.")
@@ -1635,15 +1688,17 @@ def stop_live_voice() -> str:
     return "Live voice band kar di, Sir."
 
 
-def _live_voice_thread() -> None:
+def _live_voice_thread(models) -> None:
     import asyncio
     try:
-        asyncio.run(_live_voice_async())
+        asyncio.run(_live_voice_async(models))
     except Exception as e:
         print(f"[Live] band ho gaya: {e}")
+        speak("Live voice connect nahi hua, Sir. Normal mic/text mode "
+              "chal raha hai, wahi use karo.")
 
 
-async def _live_voice_async() -> None:
+async def _live_voice_async(models) -> None:
     import asyncio
     import sounddevice as sd
     import websockets
@@ -1653,7 +1708,7 @@ async def _live_voice_async() -> None:
            "google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent")
     setup = {
         "setup": {
-            "model": "models/gemini-4-live",
+            "model": "models/" + models[0],
             "generationConfig": {
                 "responseModalities": ["AUDIO"],
                 "speechConfig": {
@@ -1684,13 +1739,38 @@ async def _live_voice_async() -> None:
         }
     }
     headers = {"x-goog-api-key": api_key}
-    try:
-        ws = await websockets.connect(url, additional_headers=headers,
-                                      max_size=None)
-    except TypeError:
-        ws = await websockets.connect(url, extra_headers=headers, max_size=None)
+    ws = None
+    last_error = None
+    for model in models:
+        setup["setup"]["model"] = "models/" + model
+        try:
+            try:
+                ws = await websockets.connect(
+                    url, additional_headers=headers, max_size=None,
+                    open_timeout=8)
+            except TypeError:
+                ws = await websockets.connect(
+                    url, extra_headers=headers, max_size=None,
+                    open_timeout=8)
+            await ws.send(json.dumps(setup))
+            first = await asyncio.wait_for(ws.recv(), timeout=8)
+            first_msg = json.loads(first)
+            if "setupComplete" not in first_msg:
+                raise RuntimeError("Live setup complete nahi hua")
+            save_config_update({"live_model": model})
+            print("[Live] ready — bolo, Sir.")
+            break
+        except Exception as e:
+            last_error = e
+            if ws is not None:
+                try:
+                    await ws.close()
+                except Exception:
+                    pass
+                ws = None
+    if ws is None:
+        raise RuntimeError(f"Live connect fail: {last_error}")
     async with ws:
-        await ws.send(json.dumps(setup))
         play_queue: asyncio.Queue = asyncio.Queue()
         loop = asyncio.get_running_loop()
 
@@ -2004,13 +2084,116 @@ def clean_query(cmd: str, site: str) -> str:
     return re.sub(r"\s+", " ", q).strip()
 
 
+# ---------------- v4.1 offline-first router ----------------
+# Mexo ka rule: API tabhi jab online jaankari/search ya AI samajh chahiye.
+# Baaki sab PC ke andar, bina API, turant.
+
+_GREETINGS = {
+    "hi": "Hello Sir. Boliye, kya karna hai?",
+    "hii": "Hello Sir. Boliye, kya karna hai?",
+    "hiii": "Hello Sir. Boliye, kya karna hai?",
+    "hello": "Hello Sir. Boliye, kya karna hai?",
+    "hey": "Hello Sir. Boliye, kya karna hai?",
+    "namaste": "Namaste Sir. Boliye, kya karna hai?",
+    "namaskar": "Namaste Sir. Boliye, kya karna hai?",
+    "jarvis": "Hello Sir. Boliye, kya karna hai?",
+    "kaise ho": "Main bilkul badhiya hoon, Sir. Aap batao, kya karna hai?",
+    "kese ho": "Main bilkul badhiya hoon, Sir. Aap batao, kya karna hai?",
+    "kya haal hai": "Main bilkul badhiya hoon, Sir. Aap batao, kya karna hai?",
+    "how are you": "Main bilkul badhiya hoon, Sir. Aap batao, kya karna hai?",
+    "good morning": "Good morning, Sir. Din ki shuruaat karte hain, boliye.",
+    "good evening": "Good evening, Sir. Boliye, kya karna hai?",
+    "good night": "Good night, Sir. Aaram karo, main yahin hoon.",
+    "thank you": "Hamesha haazir hoon, Sir.",
+    "thanks": "Hamesha haazir hoon, Sir.",
+    "shukriya": "Hamesha haazir hoon, Sir.",
+}
+
+
+def _normalize_cmd(raw: str) -> str:
+    s = re.sub(r"[?.!,;:]", " ", str(raw).lower())
+    s = re.sub(r"\s+", " ", s).strip()
+    if s.startswith("jarvis "):
+        s = s[7:].strip()
+    if s.endswith(" jarvis"):
+        s = s[:-7].strip()
+    return s
+
+
+def greeting_reply(raw: str):
+    return _GREETINGS.get(_normalize_cmd(raw))
+
+
+def classify_route(raw: str) -> str:
+    """'[OFFLINE]' ya '[ONLINE]' — API lagegi ya nahi."""
+    s = _normalize_cmd(raw)
+    if not s or greeting_reply(s):
+        return "[OFFLINE]"
+    padded = " " + s + " "
+
+    def has(*words):
+        return any(w in padded for w in words)
+
+    if has("yaad rakho", "yaad rakhna", "kya yaad hai", "meri yaadein",
+           "bhool jao", "saari yaad", "shortcut", "routine", "tasks",
+           "task list", "provider status", "kaunsa provider",
+           "remote dashboard", "dashboard chalao", "hud style",
+           "hud color", "hud colour", "accent", "live voice", "live mode",
+           "live band", "wake word", "push to talk", "mic mode",
+           "madad", "help", "kya kar sakte", "system info",
+           "system status", "cpu ram", "battery", "pc status",
+           "exit", "quit", "band ho jao", "shutdown", "pc band",
+           "computer band", "laptop band", "restart", "sleep", "lock",
+           "time", "samay", "kitne baje", "baj rahe", "date", "tareekh",
+           "tarikh", "aaj ka din", "din kya"):
+        return "[OFFLINE]"
+    if has("briefing", "subah ki report", "morning report",
+           "din ki shuruaat"):
+        return "[ONLINE]" if has("news", "khabar", "mausam", "weather",
+                                  "latest") else "[OFFLINE]"
+    if "clipboard" in s or "copy kiya" in s:
+        return "[ONLINE]" if has("summarize", "summary", "translate",
+                                  "anuvad", "correct", "theek karo",
+                                  "grammar", "samjhao", "explain") \
+            else "[OFFLINE]"
+    if "youtube" in s or has("gaana chalao", "gana chalao", "song chalao"):
+        return "[OFFLINE]"
+    if has("kholo", "khol do", "open karo", "open kar do", "chalao",
+           "chala do", "start karo", "band karo") and not has(
+               "samjhao", "explain", "research", "summarize", "analyze"):
+        return "[OFFLINE]"
+    if has("latest", "news", "khabar", "headlines", "mausam", "weather",
+           "score", "price", "daam", "bhav", "research", "khoj karo",
+           "summarize", "summary", "translate", "anuvad", "samjhao",
+           "explain", "code banao", "code likho", "program banao",
+           "script banao", "screen dekho", "screen par kya",
+           "screen pe kya", "screenshot", "camera dekho", "webcam",
+           "file analyze", "analyze", "ye file samjhao",
+           "attached file", "google search", "search karke",
+           "online dekho", "likh do", "essay", "kahani sunao",
+           "joke sunao"):
+        return "[ONLINE]"
+    if has("kya hai", "kya hota", "kaun hai", "kaun tha", "kab hua",
+           "kahan hai", "kyun", "kaise kaam", "kaise banta", "matlab kya",
+           "meaning", "definition", "who is", "what is", "when did",
+           "where is", "why", "how does", "how to"):
+        return "[ONLINE]"
+    return "[ONLINE]"
+
+
+
 def handle(cmd: str, confirm) -> bool:
     """Command chalao. False return = band karo (exit)."""
     raw = cmd.strip()
     if not raw:
         return True
-    global _last_emotion, _custom_depth
+    global _last_emotion, _custom_depth, _route_tag
     _last_emotion = detect_emotion(raw)
+    _route_tag = classify_route(raw)
+    _greeting = greeting_reply(raw)
+    if _greeting:
+        speak(_greeting)
+        return True
     s = " " + re.sub(r"[?.!,]", " ", raw.lower()).strip() + " "
     if s.startswith(" jarvis ") and len(s.strip()) > 6:
         s = " " + s.strip()[6:].strip() + " "
@@ -2080,7 +2263,7 @@ def handle(cmd: str, confirm) -> bool:
         return True
     if any(w in low for w in ("briefing", "subah ki report", "morning report",
                                "din ki shuruaat")):
-        text = opening_briefing(with_news="local" not in low)
+        text = opening_briefing(with_news=any(w in low for w in ("news", "khabar", "mausam", "weather", "latest")))
         if _briefing_hook is not None:
             try:
                 _briefing_hook(text)

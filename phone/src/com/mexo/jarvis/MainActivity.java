@@ -135,6 +135,11 @@ public class MainActivity extends Activity {
     private boolean maleVoiceFound = false;
     private String maleVoiceName = "";
     private boolean executingCustomCommand = false;
+    // v4.1 offline-first: current jawab ka tag, chat log me dikhta hai.
+    private String routeTag = "[OFFLINE]";
+    private boolean liveEverReady = false;
+    private String lastLiveLocalCmd = "";
+    private long lastLiveLocalAt = 0;
     // Dohraaye sawaal ka chhota cache (sawaal+memory context = key).
     private final Map<String, String> answerCache = new LinkedHashMap<>();
 
@@ -755,7 +760,7 @@ public class MainActivity extends Activity {
 
     private void reply(String text) {
         lastAnswer = text;
-        addLog("JARVIS", text);
+        addLog("JARVIS", text + "  " + routeTag);
         if (autoMemoryOn()) memory.addConversation("JARVIS", text);
         speak(text);
         if (!ttsReady) setHudState(HudRingView.State.IDLE);
@@ -1395,8 +1400,8 @@ public class MainActivity extends Activity {
         intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1);
         intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
         // Bolna band hote hi turant process karo (lamba intezaar nahi).
-        intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 700);
-        intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 500);
+        intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 500);
+        intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 400);
         intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 0);
         recognizer.startListening(intent);
     }
@@ -1435,6 +1440,14 @@ public class MainActivity extends Activity {
         String s = " " + cmd.toLowerCase(Locale.ROOT).replaceAll("[?.!,]", " ").trim() + " ";
         if (s.startsWith(" jarvis ") && s.trim().length() > 6) {
             s = " " + s.trim().substring(6).trim() + " ";
+        }
+        // v4.1 offline-first router: pehle tay karo API lagegi ya nahi.
+        routeTag = OfflineRouter.tag(OfflineRouter.classify(cmd));
+        // Greeting turant, bina API, bolke bhi.
+        String greeting = OfflineRouter.greetingReply(cmd);
+        if (greeting != null) {
+            reply(greeting);
+            return;
         }
 
         try {
@@ -2085,6 +2098,7 @@ public class MainActivity extends Activity {
     }
 
     private void askGeminiVision(Bitmap bitmap) {
+        routeTag = "[ONLINE]";
         String key = store.getApiKey();
         if (key == null || key.isEmpty()) {
             reply("Photo samajhne ke liye Gemini chahiye, Sir. Settings me free Gemini API key dalo.");
@@ -2899,7 +2913,9 @@ public class MainActivity extends Activity {
         }
         // Briefing / research / tasks
         if (has(s, "briefing", "subah ki report", "aaj ki report", "din ki shuruaat")) {
-            showBriefing(true);
+            // Offline-first: briefing local turant; khabar/mausam khaas
+            // maanga ho tabhi API.
+            showBriefing(true, has(s, "news", "khabar", "mausam", "weather", "latest"));
             return true;
         }
         if (has(s, "deep research", "research karo", "research kar do",
@@ -3045,15 +3061,31 @@ public class MainActivity extends Activity {
         liveVoice = new LiveVoiceClient(new LiveVoiceClient.Listener() {
             @Override public void onStatus(String status) {
                 runOnUiThread(() -> {
+                    if (status.contains("LIVE ready")) liveEverReady = true;
                     statusView.setText(status);
                     addLog("JARVIS", status);
                 });
+            }
+            @Override public void onModelDiscovered(String model) {
+                prefs().edit().putString("live_model", model).apply();
             }
             @Override public void onInputTranscript(String text) {
                 runOnUiThread(() -> {
                     lastUserText = text;
                     addLog("You (Live)", text);
                     if (autoMemoryOn()) memory.addConversation("You", text);
+                    // Offline-first: local command pehle phone par hi chalao,
+                    // Live model ke tool call ka intezaar nahi. Ek hi command
+                    // transcript ke tukdo me do baar na chale.
+                    String norm = OfflineRouter.normalize(text);
+                    long now = System.currentTimeMillis();
+                    if (OfflineRouter.isOffline(text) && norm.length() >= 3
+                            && !(norm.equals(lastLiveLocalCmd)
+                            && now - lastLiveLocalAt < 8000)) {
+                        lastLiveLocalCmd = norm;
+                        lastLiveLocalAt = now;
+                        handleCommand(text);
+                    }
                 });
             }
             @Override public void onOutputTranscript(String text) {
@@ -3079,7 +3111,18 @@ public class MainActivity extends Activity {
                 runOnUiThread(() -> {
                     liveButton.setText("LIVE VOICE");
                     setHudState(HudRingView.State.IDLE);
-                    reply(message);
+                    if (!liveEverReady) {
+                        // Loop me atke bina normal fast MIC mode par aa jao.
+                        reply(message + " Normal MIC mode chalu kar raha hoon, bolo Sir.");
+                        uiHandler.postDelayed(() -> {
+                            if (!listening
+                                    && (liveVoice == null || !liveVoice.isRunning())) {
+                                toggleListening();
+                            }
+                        }, 2200);
+                    } else {
+                        reply(message);
+                    }
                 });
             }
             @Override public void onClosed() {
@@ -3091,9 +3134,11 @@ public class MainActivity extends Activity {
                 });
             }
         });
+        liveEverReady = false;
         liveButton.setText("■ LIVE ON");
         setHudState(HudRingView.State.LISTENING);
-        liveVoice.start(store.getApiKey(), voice, system, liveTools());
+        liveVoice.start(store.getApiKey(), voice, system, liveTools(),
+                prefs().getString("live_model", null));
     }
 
     private JSONArray liveTools() {
@@ -3151,6 +3196,10 @@ public class MainActivity extends Activity {
                     String command = args == null ? "" : args.optString("command", "");
                     if (command.isEmpty()) {
                         result = "Command khaali tha.";
+                    } else if (OfflineRouter.normalize(command)
+                            .equals(lastLiveLocalCmd)
+                            && System.currentTimeMillis() - lastLiveLocalAt < 8000) {
+                        result = "Ye local command pehle hi chala diya hai: " + command;
                     } else {
                         handleCommand(command);
                         result = "Command JARVIS me chala diya: " + command
@@ -3212,7 +3261,19 @@ public class MainActivity extends Activity {
     }
 
     private void showBriefing(boolean speakIt) {
+        showBriefing(speakIt, false);
+    }
+
+    private void showBriefing(boolean speakIt, boolean withNews) {
         String local = localBriefing();
+        if (!withNews) {
+            // Offline briefing: time/battery/tasks/memory, API zero.
+            routeTag = "[OFFLINE]";
+            setBriefing(local);
+            if (speakIt) reply("Briefing taiyaar hai, Sir. " + local.replace("\n", ". "));
+            return;
+        }
+        routeTag = "[ONLINE]";
         setBriefing(local + "\n\nLatest khabar/mausam la raha hoon…");
         if (!store.hasApiKey()) {
             setBriefing(local);
@@ -3255,6 +3316,7 @@ public class MainActivity extends Activity {
     }
 
     private void deepResearch(String topic) {
+        routeTag = "[ONLINE]";
         if (!store.hasApiKey()) {
             reply("Deep research ke liye Gemini key chahiye, Sir. Settings me dalo.");
             return;
@@ -3630,6 +3692,7 @@ public class MainActivity extends Activity {
     // ---- Code helper & shortcuts ----
 
     private void codeHelper(String request) {
+        routeTag = "[ONLINE]";
         if (!store.hasApiKey() && !providerConfigured()) {
             reply("Code helper ke liye Gemini key ya provider chahiye, Sir.");
             return;
@@ -3783,6 +3846,7 @@ public class MainActivity extends Activity {
     // ---- Provider Q&A ----
 
     private void askProvider(String question) {
+        routeTag = "[ONLINE]";
         setHudState(HudRingView.State.THINKING);
         ProviderClient.askOpenAiCompatible(
                 prefs().getString("provider_endpoint", ""),
@@ -3811,6 +3875,7 @@ public class MainActivity extends Activity {
     // ---------------- Google Search jawab ----------------
 
     private void askGeminiWithSearch(String question) {
+        routeTag = "[ONLINE]";
         String key = store.getApiKey();
         if (key == null || key.isEmpty()) {
             openUrl("https://www.google.com/search?q=" + enc(question),
@@ -3818,7 +3883,7 @@ public class MainActivity extends Activity {
             return;
         }
         setHudState(HudRingView.State.THINKING);
-        addLog("JARVIS", "Google Search karke latest jawab la raha hoon, Sir...");
+        addLog("JARVIS", "Google Search karke latest jawab la raha hoon, Sir...  [ONLINE]");
         final long startMs = System.currentTimeMillis();
         GeminiClient.askWithSearch(this, key, question,
                 memory.contextForPrompt(question), new GeminiClient.Callback() {
@@ -3830,7 +3895,7 @@ public class MainActivity extends Activity {
                             if (sourcesAt >= 0) spoken = answer.substring(0, sourcesAt).trim();
                             double secs = (System.currentTimeMillis() - startMs) / 1000.0;
                             addLog("JARVIS", answer + String.format(Locale.ROOT,
-                                    "  [Google Search, %.1fs]", secs));
+                                    "  [ONLINE] [Google Search, %.1fs]", secs));
                             if (autoMemoryOn()) memory.addConversation("JARVIS", spoken);
                             speak(spoken);
                             if (!ttsReady) setHudState(HudRingView.State.IDLE);
@@ -3849,6 +3914,7 @@ public class MainActivity extends Activity {
     // ---------------- Gemini ----------------
 
     private void askGemini(String question) {
+        routeTag = "[ONLINE]";
         if (providerConfigured()) {
             askProvider(question);
             return;
@@ -3905,7 +3971,7 @@ public class MainActivity extends Activity {
                             double secs = (firstMs[0] > 0 ? firstMs[0]
                                     : System.currentTimeMillis() - startMs) / 1000.0;
                             String latency = String.format(Locale.ROOT,
-                                    "  [pehla jawab %.1fs]", secs);
+                                    "  [ONLINE] [pehla jawab %.1fs]", secs);
                             if (firstSentence[0] && fullText != null
                                     && !fullText.trim().isEmpty()) {
                                 addLog("JARVIS", fullText.trim() + latency);

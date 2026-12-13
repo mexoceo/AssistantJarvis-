@@ -1,0 +1,161 @@
+package com.mexo.jarvis;
+
+import java.util.Locale;
+
+/**
+ * Offline-first router (v4.1).
+ * Mexo ka rule: API tabhi lage jab online jaankari/search ya AI samajh
+ * chahiye. Baaki har kaam phone ke andar, bina API, turant.
+ * Pure logic hai — bina Android ke unit test ho sakta hai.
+ */
+public final class OfflineRouter {
+
+    public enum Route { OFFLINE, ONLINE }
+
+    private OfflineRouter() { }
+
+    public static String normalize(String raw) {
+        if (raw == null) return "";
+        String s = raw.toLowerCase(Locale.ROOT)
+                .replaceAll("[?.!,;:]", " ")
+                .replaceAll("\\s+", " ")
+                .trim();
+        if (s.startsWith("jarvis ")) s = s.substring(7).trim();
+        if (s.endsWith(" jarvis")) s = s.substring(0, s.length() - 7).trim();
+        return s;
+    }
+
+    /** Greeting ka turant local jawab, warna null. API kabhi nahi. */
+    public static String greetingReply(String raw) {
+        String s = normalize(raw);
+        switch (s) {
+            case "hi": case "hii": case "hiii": case "hello": case "hey":
+            case "namaste": case "namaskar": case "salaam": case "jarvis":
+            case "hi sir": case "hello sir":
+                return "Hello Sir. Boliye, kya karna hai?";
+            case "kaise ho": case "kese ho": case "kya haal hai":
+            case "kya hal hai": case "kaise hain aap": case "how are you":
+                return "Main bilkul badhiya hoon, Sir. Aap batao, kya karna hai?";
+            case "good morning": case "suprabhat":
+                return "Good morning, Sir. Din ki shuruaat karte hain, boliye.";
+            case "good evening":
+                return "Good evening, Sir. Boliye, kya karna hai?";
+            case "good night": case "shubh ratri":
+                return "Good night, Sir. Aaram karo, main yahin hoon.";
+            case "thank you": case "thanks": case "shukriya": case "dhanyavaad":
+                return "Hamesha haazir hoon, Sir.";
+            case "bye": case "alvida":
+                return "Bye Sir. Jab zaroorat ho, bula lena.";
+            default:
+                return null;
+        }
+    }
+
+    private static boolean has(String s, String... needles) {
+        String padded = " " + s + " ";
+        for (String n : needles) {
+            if (padded.contains(n)) return true;
+        }
+        return false;
+    }
+
+    /**
+     * Command kahan jayega.
+     * OFFLINE = phone ke andar turant, API call zero.
+     * ONLINE  = search/latest/AI samajh chahiye, tabhi API.
+     */
+    public static Route classify(String raw) {
+        String s = normalize(raw);
+        if (s.isEmpty()) return Route.OFFLINE;
+        if (greetingReply(s) != null) return Route.OFFLINE;
+
+        // --- Pehle pakke OFFLINE kaam (API bilkul nahi) ---
+        // Memory / shortcuts / routines / briefing ka local hissa
+        if (has(s, "yaad rakho", "yaad rakhna", "kya yaad hai", "meri yaadein",
+                "bhool jao", "saari yaad", "pichhli baatein", "shortcut",
+                "jab main bolu", "routine", "tasks batao", "task list",
+                "provider status", "kaunsa model", "engine status",
+                "remote status", "face mode", "avatar dikhao", "reactor dikhao",
+                "hud style", "voice preset", "awaaz badlo", "live voice",
+                "live mode", "continuous listening", "lagatar suno",
+                "wake word", "interrupt", "chup karo", "ruk jao")) {
+            return Route.OFFLINE;
+        }
+        // Briefing: sirf local, jab tak khabar/mausam khaas taur par na maanga ho
+        if (has(s, "briefing", "subah ki report", "aaj ki report",
+                "din ki shuruaat")) {
+            return has(s, "news", "khabar", "mausam", "weather", "latest")
+                    ? Route.ONLINE : Route.OFFLINE;
+        }
+        // Phone ke haath wale kaam
+        if (has(s, "torch", "flashlight", "flash light", "battery",
+                "charge kitna", "charging", "volume", "alarm", "reminder",
+                "yaad dilana", "yaad dila", "call karo", "call lagao",
+                "phone karo", "phone lagao", "whatsapp", "telegram",
+                "instagram", " sms", "email", " mail", "gmail",
+                "message bhejo", "message karo", "msg bhejo",
+                "photo lo", "camera kholo", "gallery", "photo chuno",
+                "file kholo", "folder kholo", "madad", "help",
+                "kya kar sakte", "kya kya kar", "system status",
+                "phone status", "network status")) {
+            // Photo/file ko SAMAJHNA online hai, sirf kholna offline.
+            if (has(s, "ye kya hai", "yeh kya hai", "photo samjhao",
+                    "file samjhao", "file analyze", "document samjhao")) {
+                return Route.ONLINE;
+            }
+            return Route.OFFLINE;
+        }
+        // Time / date / din
+        if (has(s, "time", "samay", "kitne baje", "baj rahe", "baje hain",
+                "date", "tareekh", "tarikh", "aaj ka din", "din kya",
+                "aaj kya hai")) {
+            return Route.OFFLINE;
+        }
+        // YouTube gaana/search page kholna local action hai (API nahi)
+        if (s.contains("youtube") || has(s, "gaana chalao", "gana chalao",
+                "song chalao", "wahi gaana", "last song")) {
+            return Route.OFFLINE;
+        }
+        // App kholna: "... kholo/open/chalao" wale imperative
+        if (has(s, "kholo", "khol do", "open karo", "open kar do",
+                "chalao", "chala do", "start karo", "band karo")
+                && !has(s, "samjhao", "explain", "research", "summarize")) {
+            return Route.OFFLINE;
+        }
+        // Clipboard sirf padhna offline; summarize/translate online
+        if (s.contains("clipboard") || has(s, "copy kiya hua")) {
+            return has(s, "summarize", "summary", "translate", "anuvad",
+                    "correct", "theek karo", "grammar", "samjhao", "explain")
+                    ? Route.ONLINE : Route.OFFLINE;
+        }
+
+        // --- ONLINE: latest/search/AI samajh ---
+        if (has(s, "latest", "news", "khabar", "headlines", "mausam",
+                "weather", "score", "price", "daam", "bhav", "rate kya",
+                "research", "khoj karo", "summarize", "summary banao",
+                "translate", "anuvad", "samjhao", "explain", "code banao",
+                "code likho", "program banao", "script banao", "likh do",
+                "essay", "kahani sunao", "joke sunao", "google search",
+                "search karke", "online dekho", "internet par")) {
+            return Route.ONLINE;
+        }
+        // General knowledge sawaal
+        if (has(s, "kya hai", "kya hota", "kaun hai", "kaun tha", "kab hua",
+                "kahan hai", "kyun", "kyu ", "kaise kaam", "kaise banta",
+                "matlab kya", "meaning", "definition", "batao ki",
+                "batao kya", "who is", "what is", "when did", "where is",
+                "why ", "how does", "how to")) {
+            return Route.ONLINE;
+        }
+        // Baaki sab general baat/sawaal -> AI (online)
+        return Route.ONLINE;
+    }
+
+    public static boolean isOffline(String raw) {
+        return classify(raw) == Route.OFFLINE;
+    }
+
+    public static String tag(Route route) {
+        return route == Route.ONLINE ? "[ONLINE]" : "[OFFLINE]";
+    }
+}

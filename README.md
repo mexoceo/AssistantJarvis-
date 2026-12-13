@@ -24,6 +24,20 @@ Hinglish samajhta hai, gehri **male** awaaz me bolta hai, sab kuch free hai.
 - HUD window: `python pc/jarvis_pc.py --hud`
 - Poori guide: `pc/README.md`
 
+## v4.1 — Offline-first + LIVE fix (phone + PC)
+
+- **API tabhi lagegi jab online jaankari chahiye** (latest news/score/
+  price/weather, search, research, photo/file samajhna, general sawaal).
+  Greeting (hii/hello/kaise ho), time/date, battery, torch, volume, app
+  kholna, call, WhatsApp/Telegram/SMS/email taiyaar karna, YouTube gaana,
+  alarm/reminder, memory, briefing (local) — sab bina API, turant.
+  Chat me har jawab ke saath `[OFFLINE]` ya `[ONLINE]` tag dikhta hai.
+- **LIVE VOICE fix:** model naam guess nahi hota — models list API se asal
+  Live (bidiGenerateContent) model dhundha aur cache hota hai, 8 second
+  timeout hai, fail ho to loop me atke bina saaf error ke saath apne aap
+  normal fast MIC mode par aa jata hai.
+- Voice aur tez: bolna band hote hi (~500ms) process, local jawab turant.
+
 ## v4.0 me naya — ULTRON-style command center (phone + PC)
 
 Design ProjectJarvisTech/ULTRON-main ke layout/style se inspired hai
