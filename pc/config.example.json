@@ -1,5 +1,35 @@
 {
   "gemini_api_key": "YAHAN_APNI_FREE_GEMINI_KEY_DALO",
+  "assistant_name": "JARVIS",
+  "city": "Lucknow",
   "fast_mode": true,
-  "voice_preset": "ultron"
+  "voice_preset": "ultron",
+  "hud_accent": "crimson",
+  "hud_style": "reactor",
+  "provider": "gemini",
+  "openai_compatible": {
+    "base_url": "https://api.example.com/v1",
+    "model": "YAHAN_MODEL_NAME",
+    "api_key": "YAHAN_PROVIDER_KEY_DALO_YA_ENV_USE_KARO"
+  },
+  "higgs_tts": {
+    "enabled": false,
+    "model": "higgs-tts-3.1",
+    "voice": "murdock",
+    "api_key": "YAHAN_BOSON_KEY_DALO_YA_BOSON_API_KEY_ENV_USE_KARO"
+  },
+  "sophon": {
+    "enabled": false,
+    "api_key": "YAHAN_SOPHON_KEY_DALO_YA_SOPHON_API_KEY_ENV_USE_KARO",
+    "model": "sophon-realtime-flash",
+    "note": "Placeholder only in this build; realtime audio client not connected yet"
+  },
+  "remote": {
+    "enabled": false,
+    "port": 8765,
+    "pin": "YAHAN_APNA_PIN_DALO"
+  },
+  "custom_commands": {
+    "study mode": "youtube pe lofi search karo"
+  }
 }

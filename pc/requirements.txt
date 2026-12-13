@@ -3,7 +3,7 @@
 # Jo feature chahiye, sirf wahi install karo, ya sab ek saath:
 #   pip install -r requirements.txt
 
-# Voice mode (--voice) ke liye:
+# Voice mode (--voice), HUD Mic button aur wake-word (--wake) ke liye:
 SpeechRecognition>=3.10
 PyAudio>=0.2.14
 pyttsx3>=2.90
@@ -11,6 +11,14 @@ pyttsx3>=2.90
 # Screen vision ("screen dekho") ke liye:
 Pillow>=10.0
 
-# Puri system info (live CPU/RAM/battery) ke liye:
-# Na ho to "system info" basic jaankari dega.
+# Puri system info + HUD gauges (live CPU/RAM/battery/network) ke liye:
+# Na ho to HUD me kuch values "--" dikhengi, baki sab chalega.
 psutil>=5.9
+
+# Webcam vision ("camera dekho") ke liye, optional aur bada hai:
+# Sirf chahiye ho tab uncomment karke install karo.
+# opencv-python>=4.8
+
+# Gemini Live realtime voice ("live voice chalu karo") ke liye:
+websockets>=12
+sounddevice>=0.4

@@ -14,8 +14,9 @@ import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.GCMParameterSpec;
 
-/** Stores the Gemini API key encrypted with an Android KeyStore key.
- *  The key never leaves the phone and is never written in plain text. */
+/** Stores API keys encrypted with an Android KeyStore key.
+ *  Keys never leave the phone except to their own provider and are
+ *  never written in plain text. */
 public class SecureStore {
     private static final String PREFS = "jarvis_secure";
     private static final String ALIAS = "jarvis_api_key";
@@ -44,24 +45,30 @@ public class SecureStore {
         return gen.generateKey();
     }
 
-    public void saveApiKey(String plain) {
+    public void saveSecret(String name, String plain) {
+        String safe = name.replaceAll("[^A-Za-z0-9_]", "_");
         try {
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
             cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey());
             byte[] enc = cipher.doFinal(plain.getBytes(StandardCharsets.UTF_8));
             prefs.edit()
-                    .putString(KEY_DATA, Base64.encodeToString(enc, Base64.NO_WRAP))
-                    .putString(KEY_IV, Base64.encodeToString(cipher.getIV(), Base64.NO_WRAP))
+                    .putString(safe + "_enc", Base64.encodeToString(enc, Base64.NO_WRAP))
+                    .putString(safe + "_iv", Base64.encodeToString(cipher.getIV(), Base64.NO_WRAP))
                     .apply();
         } catch (Exception e) {
-            // Fallback should never happen on Android 6+; store nothing rather than plain text.
-            clearApiKey();
+            clearSecret(name);
         }
     }
 
-    public String getApiKey() {
-        String data = prefs.getString(KEY_DATA, null);
-        String iv = prefs.getString(KEY_IV, null);
+    public String getSecret(String name) {
+        String safe = name.replaceAll("[^A-Za-z0-9_]", "_");
+        String data = prefs.getString(safe + "_enc", null);
+        String iv = prefs.getString(safe + "_iv", null);
+        // Backwards compatibility: Gemini key saved by v1-v3.
+        if (data == null && "gemini".equals(name)) {
+            data = prefs.getString(KEY_DATA, null);
+            iv = prefs.getString(KEY_IV, null);
+        }
         if (data == null || iv == null) return "";
         try {
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
@@ -74,11 +81,22 @@ public class SecureStore {
         }
     }
 
-    public boolean hasApiKey() {
-        return prefs.contains(KEY_DATA);
+    public boolean hasSecret(String name) {
+        String safe = name.replaceAll("[^A-Za-z0-9_]", "_");
+        return prefs.contains(safe + "_enc")
+                || ("gemini".equals(name) && prefs.contains(KEY_DATA));
     }
 
-    public void clearApiKey() {
-        prefs.edit().remove(KEY_DATA).remove(KEY_IV).apply();
+    public void clearSecret(String name) {
+        String safe = name.replaceAll("[^A-Za-z0-9_]", "_");
+        SharedPreferences.Editor e = prefs.edit()
+                .remove(safe + "_enc").remove(safe + "_iv");
+        if ("gemini".equals(name)) e.remove(KEY_DATA).remove(KEY_IV);
+        e.apply();
     }
+
+    public void saveApiKey(String plain) { saveSecret("gemini", plain); }
+    public String getApiKey() { return getSecret("gemini"); }
+    public boolean hasApiKey() { return hasSecret("gemini"); }
+    public void clearApiKey() { clearSecret("gemini"); }
 }

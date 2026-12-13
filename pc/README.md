@@ -1,6 +1,6 @@
 # JARVIS for PC
 
-Mexo ka personal JARVIS — Windows PC ke liye. Hinglish samajhta hai, sab free hai.
+Mexo ka personal JARVIS — Windows PC ke liye. Hinglish samajhta hai. Default Gemini/local features free-tier par hain; optional Higgs TTS paid hai (default band).
 
 ## Chalana kaise hai (simple steps)
 
@@ -31,10 +31,13 @@ Mexo ka personal JARVIS — Windows PC ke liye. Hinglish samajhta hai, sab free 
 python jarvis_pc.py --hud
 ```
 
-Ek dark window khulegi — ghumta hua ring, chat log, neeche input box + **Send**
-button (Enter bhi chalega). Saare wahi commands chalte hain; shutdown/restart
-par confirmation ka popup aayega. Kuch install nahi karna — tkinter Python ke
-saath aata hai. Agar window na khule to JARVIS khud text mode me aa jayega.
+v3 me poora 3-column graphite/crimson HUD khulega — SYSTEMS gauges, NETWORK
+sparkline, STATUS, TASKS/ROUTINES, beech me reactor/face + BRIEFING, right me
+COMMUNICATIONS + COMMAND (Attach/Mic/Interrupt/Send). Saare commands chalte
+hain; shutdown/restart par confirmation popup aayega. Kuch install nahi karna —
+tkinter Python ke saath aata hai. Live gauges ke liye `psutil` optional hai.
+Agar window na khule to JARVIS khud text mode me aa jayega. Poori v3 guide
+neeche wale section me hai.
 
 ## Sawaal-jawab (Gemini) ke liye key
 
@@ -153,3 +156,113 @@ Bina psutil ke bhi basic jaankari (Windows version, disk space, cores) milegi.
   karke Microsoft ki `hi-IN-MadhurNeural` voice ko pitch down
   (`--pitch=-25Hz`) karke use kar sakte ho — internet lagega, isliye
   default band rakha hai.
+
+## v3 PC — Ultron-style HUD + naye functions
+
+HUD chalao:
+
+```
+python jarvis_pc.py --hud
+```
+
+Layout original code me banaya gaya hai, Ultron repo ka code/assets copy nahi
+kiya gaya: near-black graphite + crimson theme, upar assistant name +
+clock/date + state chip, left me **SYSTEMS** gauges (CPU/RAM/GPU/TEMP —
+jo sensor na mile wahan imaandaari se `--`), **NETWORK** sparkline,
+**STATUS** (uptime/processes/platform/engine/voice/battery),
+**TASKS/ROUTINES** panel, beech me reactor ya face canvas + state line +
+waveform + **BRIEFING** panel, right me **COMMUNICATIONS** log +
+**COMMAND** input, Attach/Analyze/Mic/Interrupt/Send buttons, aur neeche
+footer status strip. Accent (crimson/cyan/amber/green) aur style
+(reactor/face) HUD buttons se badalte hain aur `config.json` me save rehte hain.
+
+### Naye commands
+
+| Bolo / likho | Kya hoga |
+|---|---|
+| `briefing` | Time/date, system halat, aaj ke routines, tasks, memory count + Gemini key ho to latest headlines/mausam sources ke saath |
+| `deep research <topic>` | Background task me Google Search grounding wali structured report; `tasks`, `task 1 result` |
+| `routine add daily 7:00 am exercise` | Roz ka reminder (`routines.json` me local save) |
+| `har roz subah 7 baje dawai yaad dilana` | Hinglish routine bhi chalega |
+| `routine add weekly monday 9 baje class` | Weekly routine |
+| `routines` / `routine toggle 1` / `routine delete 1` | List / ON-OFF / delete |
+| `file analyze C:\path\file.py` | Text/code/image file analyze; folder ho to listing + kuch text files |
+| HUD **Attach** → **Analyze** | File/folder attach karke samjhao/summarize karo |
+| `clipboard summarize karo` | Copy kiye text ka summary |
+| `clipboard translate karo` / `clipboard correct karo` | Anuvaad / grammar theek |
+| `aaj ka mausam kya hai` / `latest news` / `gold price kya hai` | Google Search grounding se latest jawab + sources |
+| `code banao python me calculator save as calc.py` | Code banega; file save sirf tumhare confirmation ke baad, `generated/` folder me |
+| `camera dekho` | Webcam photo Gemini ko (optional `opencv-python` chahiye) |
+| `custom command add study mode = youtube pe lofi search karo` | Safe shortcut; phir sirf `study mode` bolo |
+| `custom commands` | Shortcuts ki list (`custom_commands.json` / config se) |
+| `accent cyan karo` / `hud style face karo` | HUD rang/style, config me save |
+| `provider status` | Gemini ya OpenAI-compatible provider ki halat |
+| `live mode status` | Gemini Live / Sophon / Higgs ki sachchai, fake nahi |
+| `remote dashboard status` | LAN dashboard ki halat |
+
+### Provider settings (OpenAI-compatible)
+
+Default provider Gemini hai. Koi aur OpenAI-compatible endpoint use karna ho
+to `config.json` me:
+
+```json
+{
+  "provider": "openai_compatible",
+  "openai_compatible": {
+    "base_url": "https://api.example.com/v1",
+    "model": "model-name"
+  }
+}
+```
+
+Key chat/code me mat dalo — `OPENAI_COMPATIBLE_API_KEY` environment variable
+me rakho (ya sirf apne PC ki `config.json` me, jo kisi ko bhejni nahi hai).
+Note: live Google Search grounding Gemini se hoti hai; doosre provider ka
+latest-news jawab purana ho sakta hai, JARVIS ye saaf batayega.
+
+### Remote dashboard (phone se, sirf ghar ka Wi-Fi)
+
+Default **band** hai. Chalane ke liye `config.json` me `remote.enabled: true`
+aur `remote.pin` set karo (ya `JARVIS_REMOTE_PIN` environment variable), phir
+bolo `remote dashboard chalao`. Phone ke browser me PC ka LAN address kholo
+(JARVIS bata dega), PIN dalo, command bhejo. **Shutdown/restart/lock/delete
+jaisi sensitive commands remote se blocked hain** — woh PC par confirmation
+ke saath hi hongi. Dashboard ko internet par port-forward mat karo.
+
+### Voice: push-to-talk, wake-word, emotion, Higgs
+
+- HUD ka **Mic** button push-to-talk hai. `python jarvis_pc.py --wake`
+  "Jarvis" sunne par command sunta hai — ye offline/low-power wake-word
+  nahi hai, SpeechRecognition + internet lag sakta hai, aur mic sunta rehta
+  hai, isliye sirf apni marzi se chalao.
+- **Interrupt** button chalti awaaz rokta hai.
+- Text ke mood cues (dukhi/gussa/khush/urgent/confused) se jawab ka tone aur
+  bolne ki speed halki si badalti hai. Ye voice-tone analysis nahi hai.
+- **Higgs TTS 3.1 (optional, paid):** Boson API se expressive male voice
+  (`murdock` deep/theatrical, `adam` bhi hai). `config.json` me
+  `higgs_tts.enabled: true` karo aur key `BOSON_API_KEY` environment
+  variable me rakho. Naye account par $10 trial credit milta hai, uske baad
+  paid hai — hamesha free nahi. Key na ho ya API fail ho to JARVIS khud
+  purani local awaaz (pyttsx3) par aa jayega.
+
+### Sophon aur Gemini Live — sach wali limit
+
+- **Sophon-Realtime** full-duplex voice model hai jo tone/emotion sunta hai
+  aur voice cloning karta hai, lekin khud chalane ke liye bada GPU chahiye
+  (chhota 4B build lagbhag 24 GB GPU / 16 GB Mac, bade builds 80 GB GPU).
+  Hosted API ke liye unke console se API key lagegi. Is build me
+  `config.json` me Sophon settings ka placeholder hai, lekin realtime audio
+  client joda nahi gaya hai — JARVIS isse fake nahi karega.
+- **Gemini Live** realtime voice bhi is build me fake nahi hai; uske liye
+  alag mic-streaming/speaker-streaming/barge-in pipeline chahiye. Abhi
+  push-to-talk/wake-word + streaming clause-by-clause bolna chal raha hai.
+  `live mode status` bolne par JARVIS yahi halat batayega.
+
+### Safety notes
+
+- Saari keys sirf environment variable ya apne PC ki `config.json` me rakho.
+  `config.json`, `memory.json`, `routines.json` kisi ko mat bhejo.
+- Custom commands me power/delete wali command nahi rakh sakte; koi
+  download kiya hua plugin code execute nahi hota.
+- Screen/camera vision me photo Gemini ko jati hai — password/OTP/bank
+  screen par ye commands mat chalao.

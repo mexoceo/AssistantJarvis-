@@ -22,7 +22,17 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.hardware.camera2.CameraCharacteristics;
 import android.hardware.camera2.CameraManager;
+import android.app.ActivityManager;
+import android.content.SharedPreferences;
 import android.media.AudioManager;
+import android.media.MediaPlayer;
+import android.net.ConnectivityManager;
+import android.net.NetworkCapabilities;
+import android.os.Environment;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.StatFs;
+import android.os.SystemClock;
 import android.net.Uri;
 import android.os.BatteryManager;
 import android.os.Build;
@@ -43,6 +53,7 @@ import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -51,6 +62,7 @@ import android.widget.Toast;
 import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
+import java.io.File;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
@@ -67,18 +79,47 @@ import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
 public class MainActivity extends Activity {
 
     private static final int REQ_PERMS = 1001;
     private static final int REQ_CAMERA = 2001;
     private static final int REQ_GALLERY = 2002;
+    private static final int REQ_FILE = 2003;
 
     private TextView logView;
     private TextView statusView;
     private ScrollView scroll;
     private EditText input;
     private Button micButton;
+    private Button liveButton;
     private HudRingView hudRing;
+    private TextView clockView;
+    private TextView dateView;
+    private TextView stateChip;
+    private TextView systemsView;
+    private TextView statusPanelView;
+    private TextView tasksView;
+    private TextView briefingView;
+    private TextView footerView;
+    private boolean showRoutines = false;
+    private CommandCenterStore center;
+    private LiveVoiceClient liveVoice;
+    private RemoteDashboard remoteDashboard;
+    private MediaPlayer higgsPlayer;
+    private String lastAnswer = "";
+    private String lastUserText = "";
+    private String pendingFileQuestion = null;
+    private boolean continuousListening = false;
+    private final Handler uiHandler = new Handler(Looper.getMainLooper());
+    private final Runnable clockTick = new Runnable() {
+        @Override public void run() {
+            updateClockAndSystems();
+            uiHandler.postDelayed(this, 1000);
+        }
+    };
 
     private TextToSpeech tts;
     private boolean ttsReady = false;
@@ -97,168 +138,580 @@ public class MainActivity extends Activity {
     // Dohraaye sawaal ka chhota cache (sawaal+memory context = key).
     private final Map<String, String> answerCache = new LinkedHashMap<>();
 
-    private static final int BG = Color.parseColor("#050B14");
-    private static final int CARD = Color.parseColor("#0B1B2E");
-    private static final int ACCENT = Color.parseColor("#38BDF8");
-    private static final int TEXT = Color.parseColor("#E2E8F0");
-    private static final int MUTED = Color.parseColor("#94A3B8");
+    private static final int BG = Color.parseColor("#060405");
+    private static final int CARD = Color.parseColor("#0E0A0B");
+    private static final int ACCENT = Color.parseColor("#FF2638");
+    private static final int TEXT = Color.parseColor("#D6D9DE");
+    private static final int MUTED = Color.parseColor("#7B7F88");
+    private static final int BORDER = Color.parseColor("#531920");
+    private static final int PANEL2 = Color.parseColor("#130D0F");
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         store = new SecureStore(this);
         memory = new MemoryStore(this);
+        center = new CommandCenterStore(this);
         ReminderReceiver.ensureChannel(this);
         buildUi();
         initTts();
         if (store.hasApiKey()) GeminiClient.warmUp(store.getApiKey());
         requestNeededPermissions();
-        addLog("JARVIS", "Ready, Sir. Mic dabao ya neeche likho. "
+        addLog("JARVIS", "Ready, Sir. MIC dabao, LIVE voice chalu karo, ya neeche command likho. "
                 + (store.hasApiKey()
                 ? "Gemini connected hai."
                 : "Sawaal-jawab ke liye Settings me free Gemini API key dalo."));
         setHudState(HudRingView.State.IDLE);
+        uiHandler.post(clockTick);
+        scheduleAllRoutines();
+        restoreRemoteDashboard();
+        if (prefs().getBoolean("briefing_on_open", false)) {
+            uiHandler.postDelayed(() -> showBriefing(false), 1200);
+        }
+        handleRoutineIntent(getIntent());
     }
 
     // ---------------- UI ----------------
 
+    private SharedPreferences prefs() {
+        return getSharedPreferences("jarvis_prefs", MODE_PRIVATE);
+    }
+
+    private int accentColor() {
+        switch (prefs().getString("hud_accent", "crimson")) {
+            case "blue": return Color.parseColor("#38BDF8");
+            case "green": return Color.parseColor("#3FE08F");
+            case "amber": return Color.parseColor("#FFB347");
+            case "violet": return Color.parseColor("#A78BFA");
+            default: return ACCENT;
+        }
+    }
+
+    private GradientDrawable panelBg() {
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(CARD);
+        bg.setCornerRadius(dp(4));
+        bg.setStroke(dp(1), BORDER);
+        return bg;
+    }
+
+    private TextView panelTitle(String left, String right) {
+        TextView t = new TextView(this);
+        t.setText(right == null || right.isEmpty() ? left : left + "    " + right);
+        t.setTextColor(MUTED);
+        t.setTextSize(11);
+        t.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        t.setLetterSpacing(0.18f);
+        t.setPadding(dp(12), dp(10), dp(12), dp(2));
+        return t;
+    }
+
+    private LinearLayout panel(String title, String right) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackground(panelBg());
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(10);
+        box.setLayoutParams(lp);
+        box.addView(panelTitle(title, right));
+        return box;
+    }
+
+    private TextView panelBody(int size) {
+        TextView t = new TextView(this);
+        t.setTextColor(TEXT);
+        t.setTextSize(size);
+        t.setTypeface(Typeface.MONOSPACE);
+        t.setLineSpacing(0, 1.3f);
+        t.setPadding(dp(12), dp(4), dp(12), dp(12));
+        return t;
+    }
+
+    private Button hudButton(String label, boolean filled) {
+        Button b = new Button(this);
+        b.setText(label);
+        b.setTextSize(13);
+        b.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        b.setLetterSpacing(0.08f);
+        b.setTextColor(filled ? Color.WHITE : accentColor());
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(filled ? accentColor() : PANEL2);
+        bg.setCornerRadius(dp(4));
+        bg.setStroke(dp(1), filled ? accentColor() : BORDER);
+        b.setBackground(bg);
+        b.setPadding(dp(12), dp(8), dp(12), dp(8));
+        b.setMinHeight(dp(44));
+        return b;
+    }
+
     private void buildUi() {
+        ScrollView outer = new ScrollView(this);
+        outer.setBackgroundColor(BG);
+        outer.setFillViewport(true);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(BG);
-        int pad = dp(16);
-        root.setPadding(pad, pad, pad, pad);
+        root.setPadding(dp(12), dp(12), dp(12), dp(14));
+        outer.addView(root);
 
+        // Header: arc mark, name, version, setup/controls, state chip, clock.
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
-
-        TextView title = new TextView(this);
-        title.setText("J A R V I S");
-        title.setTextColor(ACCENT);
-        title.setTextSize(26);
-        title.setTypeface(Typeface.DEFAULT_BOLD);
-        title.setLayoutParams(new LinearLayout.LayoutParams(0,
+        TextView arc = new TextView(this);
+        arc.setText("◉");
+        arc.setTextColor(accentColor());
+        arc.setTextSize(30);
+        header.addView(arc);
+        LinearLayout titleBox = new LinearLayout(this);
+        titleBox.setOrientation(LinearLayout.VERTICAL);
+        titleBox.setPadding(dp(8), 0, 0, 0);
+        titleBox.setLayoutParams(new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        header.addView(title);
-
-        Button settings = smallButton("Settings");
-        settings.setOnClickListener(v -> showSettings());
-        header.addView(settings);
+        TextView title = new TextView(this);
+        title.setText("JARVIS");
+        title.setTextColor(Color.parseColor("#F2F2F4"));
+        title.setTextSize(26);
+        title.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        title.setLetterSpacing(0.28f);
+        titleBox.addView(title);
+        TextView subtitle = new TextView(this);
+        subtitle.setText("v4.0 · PERSONAL AI SYSTEM");
+        subtitle.setTextColor(MUTED);
+        subtitle.setTextSize(10);
+        subtitle.setTypeface(Typeface.MONOSPACE);
+        subtitle.setLetterSpacing(0.16f);
+        titleBox.addView(subtitle);
+        header.addView(titleBox);
+        LinearLayout clockBox = new LinearLayout(this);
+        clockBox.setOrientation(LinearLayout.VERTICAL);
+        clockBox.setGravity(Gravity.END);
+        clockView = new TextView(this);
+        clockView.setTextColor(Color.parseColor("#F2F2F4"));
+        clockView.setTextSize(20);
+        clockView.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        clockBox.addView(clockView);
+        dateView = new TextView(this);
+        dateView.setTextColor(MUTED);
+        dateView.setTextSize(10);
+        dateView.setTypeface(Typeface.MONOSPACE);
+        clockBox.addView(dateView);
+        header.addView(clockBox);
         root.addView(header);
+
+        LinearLayout topRow = new LinearLayout(this);
+        topRow.setOrientation(LinearLayout.HORIZONTAL);
+        topRow.setGravity(Gravity.CENTER_VERTICAL);
+        topRow.setPadding(0, dp(10), 0, 0);
+        Button setup = hudButton("⚙ SETUP", false);
+        setup.setOnClickListener(v -> showSettings());
+        topRow.addView(setup);
+        Button controls = hudButton("CONTROLS", false);
+        controls.setOnClickListener(v -> showControls());
+        LinearLayout.LayoutParams controlsLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        controlsLp.leftMargin = dp(8);
+        controls.setLayoutParams(controlsLp);
+        topRow.addView(controls);
+        stateChip = new TextView(this);
+        stateChip.setText("● READY");
+        stateChip.setTextColor(accentColor());
+        stateChip.setTextSize(12);
+        stateChip.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        stateChip.setGravity(Gravity.CENTER);
+        stateChip.setBackground(panelBg());
+        stateChip.setPadding(dp(12), dp(10), dp(12), dp(10));
+        LinearLayout.LayoutParams chipLp = new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        chipLp.leftMargin = dp(8);
+        stateChip.setLayoutParams(chipLp);
+        topRow.addView(stateChip);
+        root.addView(topRow);
 
         statusView = new TextView(this);
         statusView.setText("Ready");
-        statusView.setTextColor(ACCENT);
-        statusView.setTextSize(14);
-        statusView.setTypeface(Typeface.DEFAULT_BOLD);
+        statusView.setTextColor(MUTED);
+        statusView.setTextSize(12);
+        statusView.setTypeface(Typeface.MONOSPACE);
         statusView.setGravity(Gravity.CENTER);
-        statusView.setPadding(0, dp(4), 0, dp(10));
+        statusView.setPadding(0, dp(6), 0, 0);
         root.addView(statusView);
 
+        // Centre HUD: reactor / robotic face + waveform.
+        hudRing = new HudRingView(this);
+        hudRing.setFaceMode(prefs().getBoolean("hud_face", false));
+        hudRing.setAccentColor(accentColor());
+        LinearLayout.LayoutParams hudLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(320));
+        hudLp.topMargin = dp(8);
+        hudRing.setLayoutParams(hudLp);
+        hudRing.setOnClickListener(v -> {
+            boolean face = !hudRing.isFaceMode();
+            hudRing.setFaceMode(face);
+            prefs().edit().putBoolean("hud_face", face).apply();
+            Toast.makeText(this, face ? "Avatar face" : "Reactor core",
+                    Toast.LENGTH_SHORT).show();
+        });
+        root.addView(hudRing);
+
+        LinearLayout voiceRow = new LinearLayout(this);
+        voiceRow.setOrientation(LinearLayout.HORIZONTAL);
+        voiceRow.setPadding(0, dp(10), 0, 0);
+        micButton = hudButton("● MIC", true);
+        micButton.setLayoutParams(new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        micButton.setOnClickListener(v -> toggleListening());
+        voiceRow.addView(micButton);
+        liveButton = hudButton("LIVE VOICE", false);
+        LinearLayout.LayoutParams liveLp = new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        liveLp.leftMargin = dp(8);
+        liveButton.setLayoutParams(liveLp);
+        liveButton.setOnClickListener(v -> toggleLiveVoice());
+        voiceRow.addView(liveButton);
+        Button interrupt = hudButton("■ INTERRUPT", false);
+        LinearLayout.LayoutParams intLp = new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        intLp.leftMargin = dp(8);
+        interrupt.setLayoutParams(intLp);
+        interrupt.setOnClickListener(v -> interruptAll());
+        voiceRow.addView(interrupt);
+        root.addView(voiceRow);
+
+        // Quick actions.
+        HorizontalScrollView quickScroll = new HorizontalScrollView(this);
+        quickScroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout quick = new LinearLayout(this);
+        quick.setOrientation(LinearLayout.HORIZONTAL);
+        quick.setPadding(0, dp(10), 0, 0);
+        String[][] actions = {
+                {"Briefing", "briefing batao"},
+                {"Research", "research karo "},
+                {"Camera", "camera se dekho"},
+                {"Gallery", "gallery se photo dekho"},
+                {"File", "__file__"},
+                {"Memory", "meri yaadein batao"},
+                {"Routines", "routines batao"},
+                {"YouTube", "YouTube pe Tum Hi Ho chalao"},
+                {"Message", "__message__"},
+                {"Email", "__email__"},
+                {"Clipboard", "clipboard summarize karo"},
+        };
+        for (String[] action : actions) {
+            Button b = hudButton(action[0], false);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT);
+            lp.rightMargin = dp(8);
+            b.setLayoutParams(lp);
+            b.setOnClickListener(v -> {
+                if ("__file__".equals(action[1])) pickFile(null);
+                else if ("__message__".equals(action[1])) {
+                    input.setText("Rahul ko WhatsApp message bhejo ");
+                    input.requestFocus();
+                    input.setSelection(input.getText().length());
+                } else if ("__email__".equals(action[1])) {
+                    input.setText("Email bhejo ");
+                    input.requestFocus();
+                    input.setSelection(input.getText().length());
+                } else if (action[1].endsWith(" ")) {
+                    input.setText(action[1]);
+                    input.requestFocus();
+                    input.setSelection(input.getText().length());
+                } else {
+                    handleCommand(action[1]);
+                }
+            });
+            quick.addView(b);
+        }
+        quickScroll.addView(quick);
+        root.addView(quickScroll);
+
+        // SYSTEMS gauges.
+        LinearLayout systems = panel("SYSTEMS", "LIVE");
+        systemsView = panelBody(13);
+        systems.addView(systemsView);
+        root.addView(systems);
+
+        // STATUS rows.
+        LinearLayout status = panel("STATUS", "");
+        statusPanelView = panelBody(13);
+        status.addView(statusPanelView);
+        root.addView(status);
+
+        // TASKS / ROUTINES.
+        LinearLayout tasks = panel("TASKS / ROUTINES", "");
+        LinearLayout taskTabs = new LinearLayout(this);
+        taskTabs.setOrientation(LinearLayout.HORIZONTAL);
+        taskTabs.setPadding(dp(12), dp(4), dp(12), 0);
+        Button tasksTab = hudButton("TASKS", false);
+        tasksTab.setOnClickListener(v -> { showRoutines = false; refreshTasksPanel(); });
+        taskTabs.addView(tasksTab);
+        Button routinesTab = hudButton("ROUTINES", false);
+        LinearLayout.LayoutParams rtLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        rtLp.leftMargin = dp(8);
+        routinesTab.setLayoutParams(rtLp);
+        routinesTab.setOnClickListener(v -> { showRoutines = true; refreshTasksPanel(); });
+        taskTabs.addView(routinesTab);
+        tasks.addView(taskTabs);
+        tasksView = panelBody(13);
+        tasks.addView(tasksView);
+        root.addView(tasks);
+
+        // BRIEFING dynamic content.
+        LinearLayout briefing = panel("BRIEFING", "CONTENT");
+        briefingView = panelBody(14);
+        String savedBriefing = center == null ? "" : center.briefing();
+        briefingView.setText(savedBriefing.isEmpty()
+                ? "Briefing, research, file aur search ke jawab yahan dikhenge. "
+                + "Bolo: \"briefing batao\" ya \"research karo dark web\"."
+                : savedBriefing);
+        briefing.addView(briefingView);
+        root.addView(briefing);
+
+        // COMMUNICATIONS log.
+        LinearLayout comms = panel("COMMUNICATIONS", "LOG");
         scroll = new ScrollView(this);
         scroll.setLayoutParams(new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
-        GradientDrawable cardBg = new GradientDrawable();
-        cardBg.setColor(CARD);
-        cardBg.setCornerRadius(dp(16));
-        cardBg.setStroke(dp(1), Color.parseColor("#164E63"));
-        scroll.setBackground(cardBg);
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(240)));
         logView = new TextView(this);
         logView.setTextColor(TEXT);
-        logView.setTextSize(16);
-        logView.setPadding(dp(14), dp(14), dp(14), dp(14));
-        logView.setLineSpacing(0, 1.25f);
+        logView.setTextSize(15);
+        logView.setPadding(dp(12), dp(6), dp(12), dp(12));
+        logView.setLineSpacing(0, 1.3f);
         scroll.addView(logView);
-        root.addView(scroll);
+        comms.addView(scroll);
+        root.addView(comms);
 
-        // HUD ring with the mic button in its centre.
-        FrameLayout hudFrame = new FrameLayout(this);
-        LinearLayout.LayoutParams hudLp = new LinearLayout.LayoutParams(dp(232), dp(232));
-        hudLp.gravity = Gravity.CENTER_HORIZONTAL;
-        hudLp.topMargin = dp(10);
-        hudLp.bottomMargin = dp(10);
-        hudFrame.setLayoutParams(hudLp);
-
-        hudRing = new HudRingView(this);
-        hudFrame.addView(hudRing, new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT));
-
-        micButton = new Button(this);
-        micButton.setText("MIC");
-        micButton.setTextColor(Color.WHITE);
-        micButton.setTextSize(17);
-        micButton.setTypeface(Typeface.DEFAULT_BOLD);
-        GradientDrawable micBg = new GradientDrawable();
-        micBg.setShape(GradientDrawable.OVAL);
-        micBg.setColor(Color.parseColor("#0369A1"));
-        micBg.setStroke(dp(2), ACCENT);
-        micButton.setBackground(micBg);
-        FrameLayout.LayoutParams micLp = new FrameLayout.LayoutParams(dp(88), dp(88));
-        micLp.gravity = Gravity.CENTER;
-        micButton.setLayoutParams(micLp);
-        micButton.setOnClickListener(v -> toggleListening());
-        hudFrame.addView(micButton);
-        root.addView(hudFrame);
-
+        // COMMAND input deck.
+        LinearLayout command = panel("COMMAND", "INPUT");
+        TextView dropHint = panelBody(12);
+        dropHint.setTextColor(MUTED);
+        dropHint.setText("File attach karke summarize/pooch sakte ho. "
+                + "Text, code, CSV, JSON, photo chalegi.");
+        command.addView(dropHint);
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-
+        row.setPadding(dp(12), 0, dp(12), dp(12));
+        Button attach = hudButton("＋ FILE", false);
+        attach.setOnClickListener(v -> pickFile(null));
+        row.addView(attach);
         input = new EditText(this);
-        input.setHint("Type a command... e.g. YouTube kholo");
+        input.setHint("› Type a command or question…");
         input.setHintTextColor(MUTED);
         input.setTextColor(TEXT);
         input.setSingleLine(true);
         GradientDrawable inBg = new GradientDrawable();
-        inBg.setColor(CARD);
-        inBg.setCornerRadius(dp(24));
-        inBg.setStroke(dp(1), Color.parseColor("#164E63"));
+        inBg.setColor(PANEL2);
+        inBg.setCornerRadius(dp(4));
+        inBg.setStroke(dp(1), BORDER);
         input.setBackground(inBg);
-        input.setPadding(dp(16), dp(10), dp(16), dp(10));
-        input.setLayoutParams(new LinearLayout.LayoutParams(0,
-                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        input.setPadding(dp(12), dp(10), dp(12), dp(10));
+        LinearLayout.LayoutParams inputLp = new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        inputLp.leftMargin = dp(8);
+        input.setLayoutParams(inputLp);
         row.addView(input);
-
-        Button send = smallButton("Send");
+        Button send = hudButton("SEND", true);
         LinearLayout.LayoutParams sendLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
         sendLp.leftMargin = dp(8);
         send.setLayoutParams(sendLp);
         send.setOnClickListener(v -> {
             String text = input.getText().toString().trim();
             if (!text.isEmpty()) {
                 input.setText("");
-                handleCommand(text);
+                if (liveVoice != null && liveVoice.isRunning()) {
+                    addLog("You", text);
+                    liveVoice.sendText(text);
+                } else {
+                    handleCommand(text);
+                }
             }
         });
         row.addView(send);
-        root.addView(row);
+        command.addView(row);
+        root.addView(command);
 
-        TextView hint = new TextView(this);
-        hint.setText("Try: 'YouTube pe Tum Hi Ho chalao'  •  'Rahul ko Telegram pe message bhejo hi'  •  'Google search karke batao aaj ka score'");
-        hint.setTextColor(MUTED);
-        hint.setTextSize(12);
-        hint.setGravity(Gravity.CENTER);
-        hint.setPadding(0, dp(10), 0, 0);
-        root.addView(hint);
+        footerView = new TextView(this);
+        footerView.setTextColor(MUTED);
+        footerView.setTextSize(11);
+        footerView.setTypeface(Typeface.MONOSPACE);
+        footerView.setGravity(Gravity.CENTER);
+        footerView.setPadding(0, dp(12), 0, 0);
+        root.addView(footerView);
 
-        setContentView(root);
+        setContentView(outer);
+        updateClockAndSystems();
+        refreshTasksPanel();
     }
 
     private Button smallButton(String label) {
-        Button b = new Button(this);
-        b.setText(label);
-        b.setTextColor(ACCENT);
-        b.setTextSize(14);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(CARD);
-        bg.setCornerRadius(dp(20));
-        bg.setStroke(dp(1), ACCENT);
-        b.setBackground(bg);
-        b.setPadding(dp(16), dp(6), dp(16), dp(6));
-        return b;
+        return hudButton(label, false);
+    }
+
+    private void showControls() {
+        String[] items = {
+                "Reactor / Avatar face badlo",
+                "Briefing abhi batao",
+                "Continuous listening (app khula ho tab)",
+                "Push-to-talk: MIC dabao aur bolo",
+                "Remote dashboard status",
+                "Memory dekho",
+                "Plugins / shortcuts dekho",
+        };
+        new AlertDialog.Builder(this)
+                .setTitle("Controls")
+                .setItems(items, (d, which) -> {
+                    switch (which) {
+                        case 0:
+                            boolean face = !hudRing.isFaceMode();
+                            hudRing.setFaceMode(face);
+                            prefs().edit().putBoolean("hud_face", face).apply();
+                            break;
+                        case 1: showBriefing(true); break;
+                        case 2: toggleContinuousListening(); break;
+                        case 3: toggleListening(); break;
+                        case 4: reply(remoteStatusText()); break;
+                        case 5: handleCommand("meri yaadein batao"); break;
+                        case 6: handleCommand("shortcuts batao"); break;
+                        default: break;
+                    }
+                })
+                .setNegativeButton("Band karo", null)
+                .show();
+    }
+
+    private String bar(int percent) {
+        int filled = Math.max(0, Math.min(10, percent / 10));
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < 10; i++) sb.append(i < filled ? "█" : "░");
+        return sb.toString();
+    }
+
+    private int batteryPercent() {
+        try {
+            Intent intent = registerReceiver(null,
+                    new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+            if (intent == null) return -1;
+            int level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
+            int scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, -1);
+            if (level < 0 || scale <= 0) return -1;
+            return Math.round(level * 100f / scale);
+        } catch (Exception e) {
+            return -1;
+        }
+    }
+
+    private void updateClockAndSystems() {
+        if (clockView == null) return;
+        Date now = new Date();
+        clockView.setText(new SimpleDateFormat("HH:mm:ss", Locale.ENGLISH).format(now));
+        dateView.setText(new SimpleDateFormat("EEE d MMM yyyy", Locale.ENGLISH).format(now));
+
+        int battery = batteryPercent();
+        ActivityManager am = (ActivityManager) getSystemService(ACTIVITY_SERVICE);
+        ActivityManager.MemoryInfo mem = new ActivityManager.MemoryInfo();
+        int ramPct = -1;
+        if (am != null) {
+            am.getMemoryInfo(mem);
+            if (mem.totalMem > 0) {
+                ramPct = (int) ((mem.totalMem - mem.availMem) * 100 / mem.totalMem);
+            }
+        }
+        int storagePct = -1;
+        long freeGb = -1;
+        try {
+            StatFs stat = new StatFs(Environment.getDataDirectory().getPath());
+            long total = stat.getTotalBytes();
+            long free = stat.getAvailableBytes();
+            if (total > 0) storagePct = (int) ((total - free) * 100 / total);
+            freeGb = free / (1024L * 1024 * 1024);
+        } catch (Exception ignored) { }
+        String network = networkLabel();
+        systemsView.setText(
+                "BATTERY  " + bar(Math.max(0, battery)) + "  "
+                        + (battery < 0 ? "—" : battery + "%") + "\n"
+                        + "MEMORY   " + bar(Math.max(0, ramPct)) + "  "
+                        + (ramPct < 0 ? "—" : ramPct + "%") + "\n"
+                        + "STORAGE  " + bar(Math.max(0, storagePct)) + "  "
+                        + (storagePct < 0 ? "—" : storagePct + "% · " + freeGb + " GB free") + "\n"
+                        + "NETWORK  " + network);
+
+        long uptimeMin = SystemClock.elapsedRealtime() / 60000;
+        String engine = liveVoice != null && liveVoice.isRunning() ? "Gemini Live"
+                : providerConfigured() ? "Provider: " + prefs().getString("provider_model", "")
+                : store != null && store.hasApiKey() ? "Gemini" : "Local commands";
+        String voice = store != null && store.hasSecret("higgs")
+                && prefs().getBoolean("higgs_on", false)
+                ? "Higgs TTS 3.1" : voicePresetLabel();
+        statusPanelView.setText(
+                "UPTIME    " + (uptimeMin / 60) + "h " + (uptimeMin % 60) + "m\n"
+                        + "PLATFORM  Android " + Build.VERSION.RELEASE + " · " + Build.MODEL + "\n"
+                        + "ENGINE    " + engine + "\n"
+                        + "VOICE     " + voice + "\n"
+                        + "MEMORY    " + (memory == null ? 0 : memory.factCount())
+                        + " baatein · " + (memory == null ? 0 : memory.historyCount()) + " lines\n"
+                        + "REMOTE    " + (remoteDashboard != null && remoteDashboard.isRunning()
+                        ? "ON · " + remoteUrl() : "OFF"));
+        footerView.setText("ENGINE " + engine + "  ·  MIC "
+                + (liveVoice != null && liveVoice.isRunning() ? "LIVE"
+                : listening ? "ACTIVE" : "READY")
+                + "  ·  JARVIS v4.0");
+    }
+
+    private String networkLabel() {
+        try {
+            ConnectivityManager cm = (ConnectivityManager)
+                    getSystemService(CONNECTIVITY_SERVICE);
+            if (cm == null) return "—";
+            NetworkCapabilities caps = cm.getNetworkCapabilities(cm.getActiveNetwork());
+            if (caps == null) return "OFFLINE";
+            if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) return "Wi-Fi";
+            if (caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) return "Mobile data";
+            if (caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) return "Ethernet";
+            return "Online";
+        } catch (Exception e) {
+            return "—";
+        }
+    }
+
+    private void refreshTasksPanel() {
+        if (tasksView == null || center == null) return;
+        StringBuilder sb = new StringBuilder();
+        if (showRoutines) {
+            List<CommandCenterStore.Routine> routines = center.routines();
+            if (routines.isEmpty()) {
+                sb.append("Koi routine nahi. Bolo: \"roz subah 7 baje briefing routine lagao\".");
+            } else {
+                for (CommandCenterStore.Routine r : routines) {
+                    sb.append("◷ ").append(r.describe()).append("\n");
+                }
+            }
+        } else {
+            List<CommandCenterStore.TaskItem> tasks = center.tasks();
+            if (tasks.isEmpty()) {
+                sb.append("Koi background task nahi. Bolo: \"research karo dark web\".");
+            } else {
+                for (CommandCenterStore.TaskItem t : tasks) {
+                    sb.append("RUNNING".equals(t.status) ? "◐ " : "● ")
+                            .append(t.describe()).append("\n");
+                }
+            }
+        }
+        tasksView.setText(sb.toString().trim());
+    }
+
+    private void setBriefing(String text) {
+        if (briefingView != null) briefingView.setText(text);
+        if (center != null) center.saveBriefing(text);
     }
 
     private int dp(int v) {
@@ -286,10 +739,22 @@ public class MainActivity extends Activity {
                 default: label = "Ready"; break;
             }
             statusView.setText(label);
+            if (stateChip != null) {
+                stateChip.setText("● " + label.toUpperCase(Locale.ROOT));
+                int chipColor;
+                switch (state) {
+                    case LISTENING: chipColor = Color.parseColor("#3FE08F"); break;
+                    case THINKING: chipColor = Color.parseColor("#FFB347"); break;
+                    case SPEAKING: chipColor = Color.parseColor("#FF6A3D"); break;
+                    default: chipColor = accentColor(); break;
+                }
+                stateChip.setTextColor(chipColor);
+            }
         });
     }
 
     private void reply(String text) {
+        lastAnswer = text;
         addLog("JARVIS", text);
         if (autoMemoryOn()) memory.addConversation("JARVIS", text);
         speak(text);
@@ -385,15 +850,154 @@ public class MainActivity extends Activity {
         });
         box.addView(voiceData);
 
+
+        TextView hudLabel = new TextView(this);
+        hudLabel.setText("\nHUD style (centre par tap karke bhi badalta hai)");
+        hudLabel.setTextSize(14);
+        box.addView(hudLabel);
+        LinearLayout hudRow = new LinearLayout(this);
+        hudRow.setOrientation(LinearLayout.HORIZONTAL);
+        Button reactorBtn = smallButton("Reactor");
+        reactorBtn.setOnClickListener(v -> {
+            hudRing.setFaceMode(false);
+            prefs().edit().putBoolean("hud_face", false).apply();
+        });
+        hudRow.addView(reactorBtn);
+        Button faceBtn = smallButton("Avatar face");
+        faceBtn.setOnClickListener(v -> {
+            hudRing.setFaceMode(true);
+            prefs().edit().putBoolean("hud_face", true).apply();
+        });
+        hudRow.addView(faceBtn);
+        box.addView(hudRow);
+        LinearLayout accentRow = new LinearLayout(this);
+        accentRow.setOrientation(LinearLayout.HORIZONTAL);
+        for (String[] accent : new String[][]{
+                {"crimson", "Crimson"}, {"blue", "Blue"},
+                {"green", "Green"}, {"amber", "Amber"}, {"violet", "Violet"}}) {
+            Button b = smallButton(accent[1]);
+            b.setOnClickListener(v -> {
+                prefs().edit().putString("hud_accent", accent[0]).apply();
+                hudRing.setAccentColor(accentColor());
+                Toast.makeText(this, "Accent: " + accent[1]
+                        + " (poora rang app dobara kholne par)", Toast.LENGTH_SHORT).show();
+            });
+            accentRow.addView(b);
+        }
+        box.addView(accentRow);
+
+        CheckBox briefingBox = new CheckBox(this);
+        briefingBox.setText("App khulte hi briefing taiyaar karo");
+        briefingBox.setChecked(prefs().getBoolean("briefing_on_open", false));
+        box.addView(briefingBox);
+
+        TextView providerLabel = new TextView(this);
+        providerLabel.setText("\nEngine provider (optional)\nGemini default hai. "
+                + "Groq/OpenRouter/Ollama jaisa OpenAI-compatible endpoint yahan lag sakta hai.");
+        providerLabel.setTextSize(13);
+        box.addView(providerLabel);
+        CheckBox providerBox = new CheckBox(this);
+        providerBox.setText("Provider use karo (Gemini ki jagah)");
+        providerBox.setChecked(prefs().getBoolean("provider_on", false));
+        box.addView(providerBox);
+        EditText providerEndpoint = new EditText(this);
+        providerEndpoint.setHint("Endpoint, e.g. https://api.groq.com/openai/v1");
+        providerEndpoint.setText(prefs().getString("provider_endpoint", ""));
+        providerEndpoint.setSingleLine(true);
+        box.addView(providerEndpoint);
+        EditText providerModel = new EditText(this);
+        providerModel.setHint("Model name");
+        providerModel.setText(prefs().getString("provider_model", ""));
+        providerModel.setSingleLine(true);
+        box.addView(providerModel);
+        EditText providerKey = new EditText(this);
+        providerKey.setHint(store.hasSecret("provider")
+                ? "Provider key saved hai (badalne ke liye nayi dalo)"
+                : "Provider API key (phone me encrypted)");
+        providerKey.setInputType(InputType.TYPE_CLASS_TEXT
+                | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        providerKey.setSingleLine(true);
+        box.addView(providerKey);
+
+        TextView higgsLabel = new TextView(this);
+        higgsLabel.setText("\nHiggs TTS 3.1 voice (optional)\nBoson API key dalne par "
+                + "expressive male voice chalegi. Naye account par trial credit milta hai, "
+                + "uske baad paid hai. Key na ho to phone ki male voice chalegi.");
+        higgsLabel.setTextSize(13);
+        box.addView(higgsLabel);
+        CheckBox higgsBox = new CheckBox(this);
+        higgsBox.setText("Higgs voice use karo");
+        higgsBox.setChecked(prefs().getBoolean("higgs_on", false));
+        box.addView(higgsBox);
+        EditText higgsKey = new EditText(this);
+        higgsKey.setHint(store.hasSecret("higgs")
+                ? "Boson key saved hai (badalne ke liye nayi dalo)"
+                : "Boson API key (phone me encrypted)");
+        higgsKey.setInputType(InputType.TYPE_CLASS_TEXT
+                | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        higgsKey.setSingleLine(true);
+        box.addView(higgsKey);
+        EditText higgsVoice = new EditText(this);
+        higgsVoice.setHint("Higgs male voice: murdock / adam / alex / erik");
+        higgsVoice.setText(prefs().getString("higgs_voice", "murdock"));
+        higgsVoice.setSingleLine(true);
+        box.addView(higgsVoice);
+
+        TextView remoteLabel = new TextView(this);
+        remoteLabel.setText("\nRemote dashboard (same Wi-Fi)\nON karne par browser se "
+                + "PIN dal kar safe commands de sakte ho. Sensitive kaam phone par hi honge.");
+        remoteLabel.setTextSize(13);
+        box.addView(remoteLabel);
+        CheckBox remoteBox = new CheckBox(this);
+        remoteBox.setText("Remote dashboard ON");
+        remoteBox.setChecked(prefs().getBoolean("remote_on", false));
+        box.addView(remoteBox);
+        EditText remotePin = new EditText(this);
+        remotePin.setHint(store.hasSecret("remote_pin")
+                ? "PIN saved hai (badalne ke liye naya dalo)" : "Remote PIN (4+ digit)");
+        remotePin.setInputType(InputType.TYPE_CLASS_NUMBER
+                | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+        remotePin.setSingleLine(true);
+        box.addView(remotePin);
+
+        TextView sophonNote = new TextView(this);
+        sophonNote.setText("\nRealtime voice: LIVE VOICE button Gemini Live use karta hai "
+                + "(sunte hue jawab + beech me rokna). Sophon-Realtime phone me nahi chal "
+                + "sakta — usko bada GPU chahiye.");
+        sophonNote.setTextSize(13);
+        sophonNote.setPadding(0, 0, 0, dp(10));
+        box.addView(sophonNote);
+
+        ScrollView settingsScroll = new ScrollView(this);
+        settingsScroll.addView(box);
+
         AlertDialog.Builder builder = new AlertDialog.Builder(this)
                 .setTitle("Settings")
-                .setView(box)
+                .setView(settingsScroll)
                 .setPositiveButton("Save", (d, w) -> {
                     GeminiClient.setFastMode(this, fastBox.isChecked());
                     getSharedPreferences("jarvis_prefs", MODE_PRIVATE).edit()
                             .putBoolean("auto_memory", memoryBox.isChecked())
                             .putBoolean("google_search_answer", searchBox.isChecked())
+                            .putBoolean("briefing_on_open", briefingBox.isChecked())
+                            .putBoolean("provider_on", providerBox.isChecked())
+                            .putString("provider_endpoint",
+                                    providerEndpoint.getText().toString().trim())
+                            .putString("provider_model",
+                                    providerModel.getText().toString().trim())
+                            .putBoolean("higgs_on", higgsBox.isChecked())
+                            .putString("higgs_voice",
+                                    higgsVoice.getText().toString().trim().isEmpty()
+                                            ? "murdock"
+                                            : higgsVoice.getText().toString().trim())
                             .apply();
+                    String pKey = providerKey.getText().toString().trim();
+                    if (!pKey.isEmpty()) store.saveSecret("provider", pKey);
+                    String hKey = higgsKey.getText().toString().trim();
+                    if (!hKey.isEmpty()) store.saveSecret("higgs", hKey);
+                    applyRemoteSetting(remoteBox.isChecked(),
+                            remotePin.getText().toString().trim());
+                    updateClockAndSystems();
                     String key = keyInput.getText().toString().trim();
                     if (key.isEmpty()) {
                         Toast.makeText(this, store.hasApiKey()
@@ -602,15 +1206,99 @@ public class MainActivity extends Activity {
     /** Barge-in: stop any speech immediately (mic tap / new command). */
     private void stopSpeaking() {
         if (tts != null) tts.stop();
+        if (higgsPlayer != null) {
+            try { higgsPlayer.stop(); } catch (Exception ignored) { }
+            higgsPlayer.release();
+            higgsPlayer = null;
+        }
         pendingUtterances = 0;
     }
 
+    private void interruptAll() {
+        stopSpeaking();
+        continuousListening = false;
+        if (recognizer != null && listening) recognizer.stopListening();
+        if (liveVoice != null && liveVoice.isRunning()) {
+            liveVoice.stop();
+            liveButton.setText("LIVE VOICE");
+        }
+        setHudState(HudRingView.State.IDLE);
+        statusView.setText("Interrupted");
+    }
+
+    private void applyEmotionVoice(String emotion) {
+        if (tts == null) return;
+        applyVoicePreset();
+        switch (emotion) {
+            case "frustration":
+            case "sadness":
+            case "fear":
+                // Shaant, dheemi awaaz.
+                tts.setSpeechRate(0.88f);
+                break;
+            case "enthusiasm":
+                tts.setSpeechRate(1.02f);
+                break;
+            case "urgency":
+                tts.setSpeechRate(1.08f);
+                break;
+            default:
+                break;
+        }
+    }
+
     private void speak(String text) {
+        String clean = text.replaceAll("[*_#`]", "").trim();
+        if (clean.isEmpty()) return;
+        String emotion = ProviderClient.detectEmotion(lastUserText);
+        if (prefs().getBoolean("higgs_on", false) && store.hasSecret("higgs")) {
+            setHudState(HudRingView.State.SPEAKING);
+            ProviderClient.synthesizeHiggs(this, store.getSecret("higgs"),
+                    prefs().getString("higgs_voice", "murdock"),
+                    clean, emotion, new ProviderClient.FileCallback() {
+                        @Override public void onResult(File file) {
+                            runOnUiThread(() -> playHiggsFile(file, clean));
+                        }
+                        @Override public void onError(String message) {
+                            runOnUiThread(() -> {
+                                addLog("JARVIS", message + " Phone ki male voice use kar raha hoon.");
+                                speakLocal(clean, emotion);
+                            });
+                        }
+                    });
+            return;
+        }
+        speakLocal(clean, emotion);
+    }
+
+    private void speakLocal(String clean, String emotion) {
         if (ttsReady && tts != null) {
-            String clean = text.replaceAll("[*_#`]", "");
+            applyEmotionVoice(emotion);
             pendingUtterances = 1;
             tts.speak(clean, TextToSpeech.QUEUE_FLUSH, null,
                     "jarvis-" + (++utteranceSeq));
+        }
+    }
+
+    private void playHiggsFile(File file, String fallbackText) {
+        try {
+            if (higgsPlayer != null) higgsPlayer.release();
+            higgsPlayer = new MediaPlayer();
+            higgsPlayer.setDataSource(file.getAbsolutePath());
+            higgsPlayer.setOnCompletionListener(mp -> {
+                setHudState(HudRingView.State.IDLE);
+                mp.release();
+                if (higgsPlayer == mp) higgsPlayer = null;
+            });
+            higgsPlayer.setOnErrorListener((mp, what, extra) -> {
+                speakLocal(fallbackText, "neutral");
+                return true;
+            });
+            higgsPlayer.prepare();
+            setHudState(HudRingView.State.SPEAKING);
+            higgsPlayer.start();
+        } catch (Exception e) {
+            speakLocal(fallbackText, "neutral");
         }
     }
 
@@ -647,15 +1335,26 @@ public class MainActivity extends Activity {
         recognizer.setRecognitionListener(new RecognitionListener() {
             @Override public void onReadyForSpeech(Bundle p) {
                 listening = true;
-                micButton.setText("STOP");
+                micButton.setText("■ STOP");
                 setHudState(HudRingView.State.LISTENING);
             }
             @Override public void onBeginningOfSpeech() { }
-            @Override public void onRmsChanged(float v) { }
+            @Override public void onRmsChanged(float v) {
+                float level = Math.max(0f, Math.min(1f, (v + 2f) / 12f));
+                if (hudRing != null) hudRing.setAudioLevel(level);
+            }
             @Override public void onBufferReceived(byte[] b) { }
             @Override public void onEndOfSpeech() { stopUiListening(); }
             @Override public void onError(int error) {
                 stopUiListening();
+                if (continuousListening
+                        && (error == SpeechRecognizer.ERROR_NO_MATCH
+                        || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT)) {
+                    uiHandler.postDelayed(() -> {
+                        if (continuousListening && !listening) toggleListening();
+                    }, 600);
+                    return;
+                }
                 if (error == SpeechRecognizer.ERROR_NO_MATCH
                         || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
                     reply("Samajh nahi aaya, Sir. Dobara bolo ya type karo.");
@@ -704,12 +1403,17 @@ public class MainActivity extends Activity {
 
     private void stopUiListening() {
         listening = false;
-        micButton.setText("MIC");
+        micButton.setText("● MIC");
         setHudState(HudRingView.State.IDLE);
     }
 
     @Override
     protected void onDestroy() {
+        uiHandler.removeCallbacks(clockTick);
+        continuousListening = false;
+        if (liveVoice != null) liveVoice.stop();
+        if (remoteDashboard != null) remoteDashboard.stop();
+        if (higgsPlayer != null) { higgsPlayer.release(); higgsPlayer = null; }
         if (recognizer != null) recognizer.destroy();
         if (tts != null) { tts.stop(); tts.shutdown(); }
         super.onDestroy();
@@ -720,7 +1424,8 @@ public class MainActivity extends Activity {
     private void handleCommand(String raw) {
         String cmd = raw.trim();
         if (cmd.isEmpty()) return;
-        stopSpeaking();
+        lastUserText = cmd;
+        if (liveVoice == null || !liveVoice.isRunning()) stopSpeaking();
         addLog("You", cmd);
         if (autoMemoryOn()) {
             memory.addConversation("You", cmd);
@@ -754,9 +1459,14 @@ public class MainActivity extends Activity {
                 }
             }
 
+            // v4 command center: live, briefing, research, routines, file...
+            if (handleV4Command(cmd, s)) return;
+
             // Help / greeting
             if (has(s, " madad ", " help ", " kya kar sakte", " kya kya kar")) {
-                reply("Main ye kar sakta hoon, Sir: koi bhi app kholna, "
+                reply("Main ye kar sakta hoon, Sir: LIVE VOICE realtime baat-cheet, "
+                        + "briefing, deep research, routines, file/clipboard samajhna, "
+                        + "code helper, koi bhi app kholna, "
                         + "YouTube par gaana chalana (\"YouTube pe Tum Hi Ho chalao\"), "
                         + "call, WhatsApp/Telegram/SMS/Instagram message taiyaar karna, "
                         + "email likhna, torch, alarm, reminder, photo dekhna, "
@@ -1317,6 +2027,17 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_FILE) {
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) {
+                try {
+                    getContentResolver().takePersistableUriPermission(data.getData(),
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                } catch (Exception ignored) { }
+                analyzeFile(data.getData(), pendingFileQuestion);
+            }
+            pendingFileQuestion = null;
+            return;
+        }
         if (requestCode != REQ_CAMERA && requestCode != REQ_GALLERY) return;
         if (resultCode != RESULT_OK) {
             if (pendingCameraUri != null) {
@@ -2139,6 +2860,954 @@ public class MainActivity extends Activity {
         }
     }
 
+    // ---------------- v4 command center ----------------
+
+    private boolean providerConfigured() {
+        return prefs().getBoolean("provider_on", false)
+                && !prefs().getString("provider_endpoint", "").trim().isEmpty()
+                && !prefs().getString("provider_model", "").trim().isEmpty();
+    }
+
+    private boolean handleV4Command(String cmd, String s) {
+        // Live realtime voice
+        if (has(s, "live voice band", "live band karo", "live mode band")) {
+            if (liveVoice != null && liveVoice.isRunning()) toggleLiveVoice();
+            else reply("Live voice pehle se band hai, Sir.");
+            return true;
+        }
+        if (has(s, "live voice", "live mode", "realtime voice", "real time voice",
+                "sophon")) {
+            if (s.contains("sophon") && !has(s, "live", "chalu", "start", "on")) {
+                reply("Sophon-Realtime phone ke andar nahi chal sakta, Sir. Uske chhote "
+                        + "model ko bhi lagbhag 24 GB GPU chahiye. Isiliye JARVIS me "
+                        + "Gemini Live realtime voice lagayi hai — bolo \"live voice chalu karo\", "
+                        + "main sunte hue jawab dunga aur beech me rok bhi sakoge.");
+                return true;
+            }
+            toggleLiveVoice();
+            return true;
+        }
+        if (has(s, "continuous listening", "lagatar suno", "hamesha suno",
+                "wake word", "jarvis sunte raho")) {
+            toggleContinuousListening();
+            return true;
+        }
+        if (has(s, "interrupt", "chup karo", "ruk jao", "band karo awaaz")) {
+            interruptAll();
+            reply("Ruk gaya, Sir.");
+            return true;
+        }
+        // Briefing / research / tasks
+        if (has(s, "briefing", "subah ki report", "aaj ki report", "din ki shuruaat")) {
+            showBriefing(true);
+            return true;
+        }
+        if (has(s, "deep research", "research karo", "research kar do",
+                "gehri khoj", "detail me khojo")) {
+            String topic = cmd.replaceAll("(?i).*?(deep research|research karo|research kar do|gehri khoj|detail me khojo)\\s*", "").trim();
+            if (topic.isEmpty()) {
+                input.setText("research karo ");
+                input.requestFocus();
+                input.setSelection(input.getText().length());
+                reply("Kis topic par research karun, Sir? Neeche topic likho.");
+            } else {
+                deepResearch(topic);
+            }
+            return true;
+        }
+        if (has(s, "tasks batao", "task list", "background task", "kaam ki list")) {
+            showRoutines = false;
+            refreshTasksPanel();
+            List<CommandCenterStore.TaskItem> tasks = center.tasks();
+            if (tasks.isEmpty()) reply("Koi background task nahi hai, Sir.");
+            else {
+                StringBuilder sb = new StringBuilder("Tasks, Sir:\n");
+                for (CommandCenterStore.TaskItem t : tasks) {
+                    sb.append("• ").append(t.describe()).append("\n");
+                }
+                reply(sb.toString().trim());
+            }
+            return true;
+        }
+        // Routines
+        if (has(s, "routine", "roz subah", "roz raat", "har roz", "weekday", "weekend")) {
+            return handleRoutineCommand(cmd, s);
+        }
+        // File intelligence
+        if (has(s, "file analyze", "file dekho", "file summarize", "file padho",
+                "document dekho", "pdf dekho")) {
+            pickFile(cmd);
+            return true;
+        }
+        // Clipboard intelligence
+        if (s.contains("clipboard") || has(s, "copy kiya hua", "copy ki hui")) {
+            handleClipboardCommand(cmd, s);
+            return true;
+        }
+        if (has(s, "jawab copy", "answer copy", "last jawab copy")) {
+            if (lastAnswer.isEmpty()) reply("Copy karne ke liye jawab nahi hai, Sir.");
+            else {
+                copyToClipboard("JARVIS answer", lastAnswer);
+                reply("Last jawab copy kar diya, Sir.");
+            }
+            return true;
+        }
+        // Code helper
+        if (has(s, "code banao", "code likho", "code helper", "program banao",
+                "script banao", "function banao")) {
+            codeHelper(cmd);
+            return true;
+        }
+        // Plugins / shortcuts
+        if (has(s, "shortcuts batao", "shortcut list", "plugins batao",
+                "plugin list", "custom command")) {
+            showShortcuts();
+            return true;
+        }
+        if (has(s, "shortcut mitao", "shortcut delete", "plugin mitao")) {
+            String name = cmd.replaceAll("(?i).*?(shortcut mitao|shortcut delete|plugin mitao)\\s*", "").trim();
+            if (!name.isEmpty() && memory.removeCustomCommand(name)) {
+                reply("Shortcut mita diya, Sir: " + name);
+            } else {
+                reply("Wo shortcut nahi mila, Sir. \"Shortcuts batao\" bolo.");
+            }
+            return true;
+        }
+        // Remote / provider / style status
+        if (has(s, "remote dashboard", "remote status", "phone remote")) {
+            reply(remoteStatusText());
+            return true;
+        }
+        if (has(s, "provider status", "kaunsa model", "engine status")) {
+            reply("Engine: " + (liveVoice != null && liveVoice.isRunning()
+                    ? "Gemini Live realtime"
+                    : providerConfigured()
+                    ? "OpenAI-compatible provider (" + prefs().getString("provider_model", "") + ")"
+                    : store.hasApiKey() ? "Gemini" : "sirf local commands")
+                    + ". Voice: " + (prefs().getBoolean("higgs_on", false)
+                    && store.hasSecret("higgs") ? "Higgs TTS 3.1" : voicePresetLabel())
+                    + ". Settings me badal sakte ho, Sir.");
+            return true;
+        }
+        if (has(s, "face mode", "avatar dikhao", "reactor dikhao", "hud style")) {
+            boolean face = has(s, "face", "avatar");
+            hudRing.setFaceMode(face);
+            prefs().edit().putBoolean("hud_face", face).apply();
+            reply(face ? "Avatar face laga diya, Sir." : "Reactor core laga diya, Sir.");
+            return true;
+        }
+        return false;
+    }
+
+    private void toggleContinuousListening() {
+        continuousListening = !continuousListening;
+        if (continuousListening) {
+            reply("Continuous listening ON, Sir. App khula rahega tab main har command "
+                    + "ke baad dobara sununga. Screen band par Vivo app ko rok sakta hai, "
+                    + "isliye screen-off wake word ki guarantee nahi hai. Band karne ke liye "
+                    + "\"continuous listening\" dobara bolo ya INTERRUPT dabao.");
+            if (!listening) uiHandler.postDelayed(this::toggleListening, 1600);
+        } else {
+            reply("Continuous listening band kar diya, Sir.");
+        }
+    }
+
+    // ---- Gemini Live realtime voice ----
+
+    private void toggleLiveVoice() {
+        if (liveVoice != null && liveVoice.isRunning()) {
+            liveVoice.stop();
+            liveButton.setText("LIVE VOICE");
+            setHudState(HudRingView.State.IDLE);
+            reply("Live voice band kar di, Sir.");
+            return;
+        }
+        if (!store.hasApiKey()) {
+            reply("Live voice ke liye Settings me Gemini API key chahiye, Sir.");
+            return;
+        }
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+                != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_PERMS);
+            reply("Pehle mic ki permission do, Sir.");
+            return;
+        }
+        stopSpeaking();
+        if (recognizer != null && listening) recognizer.stopListening();
+        String voice = "jarvis".equals(voicePreset()) ? "Charon"
+                : "normal".equals(voicePreset()) ? "Orus" : "Fenrir";
+        String system = "You are JARVIS, Mexo's personal assistant. Speak in short "
+                + "Hinglish like a deep male assistant. Call him Sir sometimes. "
+                + "You can hear tone and interruptions. For phone actions use the "
+                + "provided tools. Never claim a message was sent; JARVIS only "
+                + "prepares it and Mexo taps Send. Memory context: "
+                + memory.contextForPrompt();
+        liveVoice = new LiveVoiceClient(new LiveVoiceClient.Listener() {
+            @Override public void onStatus(String status) {
+                runOnUiThread(() -> {
+                    statusView.setText(status);
+                    addLog("JARVIS", status);
+                });
+            }
+            @Override public void onInputTranscript(String text) {
+                runOnUiThread(() -> {
+                    lastUserText = text;
+                    addLog("You (Live)", text);
+                    if (autoMemoryOn()) memory.addConversation("You", text);
+                });
+            }
+            @Override public void onOutputTranscript(String text) {
+                runOnUiThread(() -> {
+                    lastAnswer = text;
+                    addLog("JARVIS (Live)", text);
+                    if (autoMemoryOn()) memory.addConversation("JARVIS", text);
+                });
+            }
+            @Override public void onSpeaking(boolean speaking) {
+                setHudState(speaking ? HudRingView.State.SPEAKING
+                        : HudRingView.State.LISTENING);
+            }
+            @Override public void onAudioLevel(float level) {
+                runOnUiThread(() -> {
+                    if (hudRing != null) hudRing.setAudioLevel(level);
+                });
+            }
+            @Override public void onToolCall(String id, String name, JSONObject args) {
+                runOnUiThread(() -> handleLiveTool(id, name, args));
+            }
+            @Override public void onError(String message) {
+                runOnUiThread(() -> {
+                    liveButton.setText("LIVE VOICE");
+                    setHudState(HudRingView.State.IDLE);
+                    reply(message);
+                });
+            }
+            @Override public void onClosed() {
+                runOnUiThread(() -> {
+                    liveButton.setText("LIVE VOICE");
+                    if (hudState != HudRingView.State.SPEAKING) {
+                        setHudState(HudRingView.State.IDLE);
+                    }
+                });
+            }
+        });
+        liveButton.setText("■ LIVE ON");
+        setHudState(HudRingView.State.LISTENING);
+        liveVoice.start(store.getApiKey(), voice, system, liveTools());
+    }
+
+    private JSONArray liveTools() {
+        JSONArray declarations = new JSONArray();
+        try {
+            declarations.put(toolDecl("run_phone_command",
+                    "Run a phone command in JARVIS, e.g. open app, play YouTube song, "
+                            + "prepare WhatsApp/Telegram/email message, torch, volume, "
+                            + "reminder, call contact. Sensitive final taps stay with Mexo.",
+                    "command", "Full Hinglish command text"));
+            declarations.put(toolDecl("remember_fact",
+                    "Remember a fact about Mexo permanently on this phone.",
+                    "fact", "Fact to remember"));
+            declarations.put(toolDecl("deep_research",
+                    "Start deep web research on a topic and show report in BRIEFING panel.",
+                    "topic", "Research topic"));
+            declarations.put(toolDecl("show_briefing",
+                    "Show today's briefing panel.", "unused", "Any value"));
+            JSONObject fnTool = new JSONObject();
+            fnTool.put("functionDeclarations", declarations);
+            JSONObject searchTool = new JSONObject();
+            searchTool.put("googleSearch", new JSONObject());
+            JSONArray tools = new JSONArray();
+            tools.put(fnTool);
+            tools.put(searchTool);
+            return tools;
+        } catch (Exception e) {
+            return new JSONArray();
+        }
+    }
+
+    private JSONObject toolDecl(String name, String description,
+                                String param, String paramDesc) throws Exception {
+        JSONObject prop = new JSONObject();
+        prop.put("type", "STRING");
+        prop.put("description", paramDesc);
+        JSONObject properties = new JSONObject();
+        properties.put(param, prop);
+        JSONObject params = new JSONObject();
+        params.put("type", "OBJECT");
+        params.put("properties", properties);
+        params.put("required", new JSONArray().put(param));
+        JSONObject decl = new JSONObject();
+        decl.put("name", name);
+        decl.put("description", description);
+        decl.put("parameters", params);
+        return decl;
+    }
+
+    private void handleLiveTool(String id, String name, JSONObject args) {
+        String result;
+        try {
+            switch (name) {
+                case "run_phone_command": {
+                    String command = args == null ? "" : args.optString("command", "");
+                    if (command.isEmpty()) {
+                        result = "Command khaali tha.";
+                    } else {
+                        handleCommand(command);
+                        result = "Command JARVIS me chala diya: " + command
+                                + ". Agar message/call hai to final tap Mexo karega.";
+                    }
+                    break;
+                }
+                case "remember_fact": {
+                    String fact = args == null ? "" : args.optString("fact", "");
+                    if (!fact.isEmpty()) memory.add(fact);
+                    result = "Yaad kar liya: " + fact;
+                    break;
+                }
+                case "deep_research": {
+                    String topic = args == null ? "" : args.optString("topic", "");
+                    if (!topic.isEmpty()) deepResearch(topic);
+                    result = "Research shuru kar di: " + topic;
+                    break;
+                }
+                case "show_briefing":
+                    showBriefing(false);
+                    result = "Briefing panel me dikha di.";
+                    break;
+                default:
+                    result = "Ye tool phone par available nahi hai.";
+                    break;
+            }
+        } catch (Exception e) {
+            result = "Tool me dikkat aayi.";
+        }
+        if (liveVoice != null) liveVoice.sendToolResponse(id, name, result);
+    }
+
+    // ---- Briefing & deep research ----
+
+    private String localBriefing() {
+        StringBuilder sb = new StringBuilder();
+        sb.append(new SimpleDateFormat("EEEE, d MMMM · h:mm a", Locale.ENGLISH)
+                .format(new Date())).append("\n");
+        sb.append("Battery: ").append(batteryPercent()).append("% · Network: ")
+                .append(networkLabel()).append("\n");
+        List<CommandCenterStore.Routine> routines = center.routines();
+        sb.append("Routines: ").append(routines.isEmpty() ? "koi nahi" : "");
+        for (CommandCenterStore.Routine r : routines) {
+            if (r.enabled) sb.append("\n◷ ").append(r.describe());
+        }
+        List<CommandCenterStore.TaskItem> tasks = center.tasks();
+        int running = 0;
+        for (CommandCenterStore.TaskItem t : tasks) {
+            if ("RUNNING".equals(t.status)) running++;
+        }
+        sb.append("\nBackground tasks: ").append(running).append(" chal rahe hain");
+        sb.append("\nMemory: ").append(memory.factCount()).append(" baatein yaad hain");
+        List<String> facts = memory.list();
+        if (!facts.isEmpty()) {
+            sb.append("\nYaad wali baat: ").append(facts.get(facts.size() - 1));
+        }
+        return sb.toString();
+    }
+
+    private void showBriefing(boolean speakIt) {
+        String local = localBriefing();
+        setBriefing(local + "\n\nLatest khabar/mausam la raha hoon…");
+        if (!store.hasApiKey()) {
+            setBriefing(local);
+            if (speakIt) reply("Briefing taiyaar hai, Sir. " + local.replace("\n", ". "));
+            return;
+        }
+        CommandCenterStore.TaskItem task = center.addTask("Briefing: news + mausam");
+        showRoutines = false;
+        refreshTasksPanel();
+        GeminiClient.askWithSearch(this, store.getApiKey(),
+                "Aaj ki top 3 tech/India khabrein aur Lucknow ka mausam, "
+                        + "bahut short Hinglish me, sources ke saath",
+                memory.contextForPrompt(), new GeminiClient.Callback() {
+                    @Override public void onResult(String text) {
+                        runOnUiThread(() -> {
+                            String full = local + "\n\n" + text.trim();
+                            setBriefing(full);
+                            center.finishTask(task.id, true, text.trim());
+                            refreshTasksPanel();
+                            String spoken = text;
+                            int sourcesAt = spoken.indexOf("\n\nSources:");
+                            if (sourcesAt >= 0) spoken = spoken.substring(0, sourcesAt);
+                            if (speakIt) {
+                                reply("Briefing taiyaar hai, Sir. "
+                                        + spoken.trim());
+                            } else {
+                                addLog("JARVIS", "Briefing BRIEFING panel me taiyaar hai, Sir.");
+                            }
+                        });
+                    }
+                    @Override public void onError(String message) {
+                        runOnUiThread(() -> {
+                            setBriefing(local);
+                            center.finishTask(task.id, false, message);
+                            refreshTasksPanel();
+                            if (speakIt) reply("Briefing taiyaar hai, Sir. Latest khabar nahi aayi: " + message);
+                        });
+                    }
+                });
+    }
+
+    private void deepResearch(String topic) {
+        if (!store.hasApiKey()) {
+            reply("Deep research ke liye Gemini key chahiye, Sir. Settings me dalo.");
+            return;
+        }
+        CommandCenterStore.TaskItem task = center.addTask("Research: " + topic);
+        showRoutines = false;
+        refreshTasksPanel();
+        setHudState(HudRingView.State.THINKING);
+        setBriefing("Research chal rahi hai: " + topic + "\nPlan → khoj → jaanch → report…");
+        addLog("JARVIS", "Deep research shuru kar di, Sir: " + topic
+                + ". Report BRIEFING panel me aayegi.");
+        String prompt = "Deep research report banao topic par: " + topic
+                + ". Hinglish me structured report do: 1) Short summary, "
+                + "2) Main facts, 3) Dono taraf ke points agar debate hai, "
+                + "4) Practical matlab Mexo ke liye, 5) Sources. "
+                + "Latest jaankari Google Search se verify karo.";
+        GeminiClient.askWithSearch(this, store.getApiKey(), prompt,
+                memory.contextForPrompt(topic), new GeminiClient.Callback() {
+                    @Override public void onResult(String text) {
+                        runOnUiThread(() -> {
+                            String report = text.trim();
+                            setBriefing(report);
+                            center.finishTask(task.id, true, report);
+                            refreshTasksPanel();
+                            if (autoMemoryOn()) {
+                                memory.add("Research ki thi: " + topic);
+                            }
+                            setHudState(HudRingView.State.IDLE);
+                            reply("Research complete, Sir. Poori report BRIEFING panel me hai. "
+                                    + firstSentences(report, 2));
+                        });
+                    }
+                    @Override public void onError(String message) {
+                        runOnUiThread(() -> {
+                            center.finishTask(task.id, false, message);
+                            refreshTasksPanel();
+                            setHudState(HudRingView.State.IDLE);
+                            reply("Research nahi ho payi, Sir. " + message);
+                        });
+                    }
+                });
+    }
+
+    private String firstSentences(String text, int count) {
+        String clean = text.replaceAll("\\s+", " ").trim();
+        int seen = 0;
+        for (int i = 0; i < clean.length(); i++) {
+            char c = clean.charAt(i);
+            if (c == '.' || c == '।' || c == '!') {
+                seen++;
+                if (seen >= count) return clean.substring(0, i + 1);
+            }
+        }
+        return clean.length() > 220 ? clean.substring(0, 220) + "…" : clean;
+    }
+
+    // ---- Routines ----
+
+    private boolean handleRoutineCommand(String cmd, String s) {
+        if (has(s, "routines batao", "routine list", "routine dikhao",
+                "meri routines")) {
+            showRoutines = true;
+            refreshTasksPanel();
+            List<CommandCenterStore.Routine> routines = center.routines();
+            if (routines.isEmpty()) {
+                reply("Koi routine nahi hai, Sir. Bolo: \"roz subah 7 baje briefing routine lagao\".");
+            } else {
+                StringBuilder sb = new StringBuilder("Routines, Sir:\n");
+                for (CommandCenterStore.Routine r : routines) {
+                    sb.append("• ").append(r.describe()).append("\n");
+                }
+                reply(sb.toString().trim());
+            }
+            return true;
+        }
+        if (has(s, "routine mitao", "routine delete", "routine hatao")) {
+            String name = cmd.replaceAll("(?i).*?(routine mitao|routine delete|routine hatao)\\s*", "").trim();
+            List<CommandCenterStore.Routine> before = center.routines();
+            boolean removed = !name.isEmpty() && center.removeRoutineMatching(name);
+            if (removed) {
+                for (CommandCenterStore.Routine r : before) {
+                    if (center.routineById(r.id) == null) cancelRoutineAlarm(r.id);
+                }
+                refreshTasksPanel();
+                reply("Routine mita di, Sir.");
+            } else {
+                reply("Wo routine nahi mili, Sir.");
+            }
+            return true;
+        }
+        if (has(s, "routine band", "routine off")) {
+            String name = cmd.replaceAll("(?i).*?(routine band karo|routine band|routine off)\\s*", "").trim();
+            for (CommandCenterStore.Routine r : center.routines()) {
+                if (name.isEmpty() || r.title.toLowerCase(Locale.ROOT)
+                        .contains(name.toLowerCase(Locale.ROOT))) {
+                    center.setRoutineEnabled(r.id, false);
+                    cancelRoutineAlarm(r.id);
+                }
+            }
+            refreshTasksPanel();
+            reply("Routine band kar di, Sir. \"Routines batao\" se check kar lo.");
+            return true;
+        }
+        // Add: "roz subah 7 baje briefing routine lagao"
+        int[] time = parseClockTime(s);
+        if (time == null) {
+            reply("Routine ka time bolo, Sir. Jaise \"roz subah 7 baje briefing routine lagao\" "
+                    + "ya \"weekday raat 10 baje padhai yaad dilana routine\".");
+            return true;
+        }
+        int daysMask = 0;
+        if (has(s, "weekday", "somvaar se shukravaar", "monday to friday")) daysMask = 0x3e;
+        else if (has(s, "weekend", "shanivaar ravivaar", "saturday sunday")) daysMask = 0x41;
+        String action = cmd.replaceAll("(?i)\\b(roz|har roz|routine lagao|routine set karo|routine)\\b", " ")
+                .replaceAll("\\d{1,2}([:.]\\d{2})?\\s*(baje|am|pm)?", " ")
+                .replaceAll("(?i)\\b(subah|shaam|sham|raat|dopahar|weekday|weekend)\\b", " ")
+                .replaceAll("\\s+", " ").trim();
+        if (action.isEmpty()) action = "briefing batao";
+        CommandCenterStore.Routine routine = center.addRoutine(
+                action, action, time[0], time[1], daysMask);
+        scheduleRoutine(routine);
+        showRoutines = true;
+        refreshTasksPanel();
+        reply("Routine lag gayi, Sir: " + routine.describe()
+                + ". Us time par notification aayega; tap karne par JARVIS ye kaam karega.");
+        return true;
+    }
+
+    private int[] parseClockTime(String s) {
+        Matcher m = Pattern.compile("(\\d{1,2})(?:[:.](\\d{2}))?\\s*(baje|am|pm)?")
+                .matcher(s);
+        while (m.find()) {
+            int hour = Integer.parseInt(m.group(1));
+            if (hour > 23) continue;
+            int minute = m.group(2) == null ? 0 : Integer.parseInt(m.group(2));
+            String suffix = m.group(3);
+            if (suffix == null && m.group(2) == null) continue;
+            if (has(s, "shaam", "sham", "dopahar", "pm") && hour < 12) hour += 12;
+            if (s.contains("raat")) {
+                if (hour == 12) hour = 0;
+                else if (hour < 12) hour += 12;
+            }
+            if (has(s, "subah", "am") && hour == 12) hour = 0;
+            return new int[]{hour, minute};
+        }
+        return null;
+    }
+
+    private void scheduleAllRoutines() {
+        if (center == null) return;
+        for (CommandCenterStore.Routine r : center.routines()) {
+            if (r.enabled) scheduleRoutine(r);
+        }
+    }
+
+    private void scheduleRoutine(CommandCenterStore.Routine routine) {
+        ReminderReceiver.ensureChannel(this);
+        Intent intent = new Intent(this, ReminderReceiver.class);
+        intent.putExtra(ReminderReceiver.EXTRA_TEXT, routine.title);
+        intent.putExtra(ReminderReceiver.EXTRA_ROUTINE_ID, routine.id);
+        intent.putExtra(ReminderReceiver.EXTRA_ROUTINE_ACTION, routine.action);
+        PendingIntent pending = PendingIntent.getBroadcast(this,
+                (int) (routine.id & 0x7fffffff), intent,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        AlarmManager am = (AlarmManager) getSystemService(ALARM_SERVICE);
+        if (am == null) return;
+        long trigger = routine.nextTrigger();
+        try {
+            if (Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms()) {
+                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, trigger, pending);
+            } else {
+                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, trigger, pending);
+            }
+        } catch (SecurityException e) {
+            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, trigger, pending);
+        }
+    }
+
+    private void cancelRoutineAlarm(long routineId) {
+        Intent intent = new Intent(this, ReminderReceiver.class);
+        PendingIntent pending = PendingIntent.getBroadcast(this,
+                (int) (routineId & 0x7fffffff), intent,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        AlarmManager am = (AlarmManager) getSystemService(ALARM_SERVICE);
+        if (am != null) am.cancel(pending);
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleRoutineIntent(intent);
+    }
+
+    private void handleRoutineIntent(Intent intent) {
+        if (intent == null) return;
+        String action = intent.getStringExtra(ReminderReceiver.EXTRA_ROUTINE_ACTION);
+        if (action != null && !action.trim().isEmpty()) {
+            intent.removeExtra(ReminderReceiver.EXTRA_ROUTINE_ACTION);
+            uiHandler.postDelayed(() -> handleCommand(action), 800);
+        }
+    }
+
+    // ---- File & clipboard intelligence ----
+
+    private void pickFile(String question) {
+        pendingFileQuestion = question;
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("*/*");
+        intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{
+                "text/*", "application/json", "application/pdf", "image/*"});
+        try {
+            startActivityForResult(intent, REQ_FILE);
+        } catch (Exception e) {
+            reply("File picker nahi khula, Sir.");
+        }
+    }
+
+    private void analyzeFile(Uri uri, String question) {
+        String name = displayName(uri);
+        String type = getContentResolver().getType(uri);
+        if (type != null && type.startsWith("image/")) {
+            try {
+                Bitmap bitmap = decodeSampled(uri);
+                if (bitmap != null) askGeminiVision(bitmap);
+                else reply("Photo khul nahi payi, Sir.");
+            } catch (Exception e) {
+                reply("Photo khul nahi payi, Sir.");
+            }
+            return;
+        }
+        if (!store.hasApiKey()) {
+            reply("File samajhne ke liye Gemini key chahiye, Sir.");
+            return;
+        }
+        CommandCenterStore.TaskItem task = center.addTask("File: " + name);
+        refreshTasksPanel();
+        setHudState(HudRingView.State.THINKING);
+        setBriefing("File padh raha hoon: " + name + "…");
+        new Thread(() -> {
+            String content = readTextFromUri(uri, 60000);
+            runOnUiThread(() -> {
+                if (content == null || content.trim().isEmpty()) {
+                    center.finishTask(task.id, false, "Text nahi mila");
+                    refreshTasksPanel();
+                    setHudState(HudRingView.State.IDLE);
+                    reply("Is file se text nahi mila, Sir. Text/code/CSV/JSON/photo file try karo. "
+                            + "PDF ke liye photo/screenshot bhejna zyada pakka rahega.");
+                    return;
+                }
+                String prompt = (question == null || question.trim().isEmpty()
+                        ? "Is file ko Hinglish me summarize karo: main points, important data, "
+                        + "aur koi galti/dhyaan dene wali baat."
+                        : question)
+                        + "\n\nFile name: " + name + "\n\n--- FILE CONTENT ---\n" + content;
+                GeminiClient.ask(this, store.getApiKey(), prompt,
+                        memory.contextForPrompt(), new GeminiClient.Callback() {
+                            @Override public void onResult(String text) {
+                                runOnUiThread(() -> {
+                                    setBriefing("File: " + name + "\n\n" + text.trim());
+                                    center.finishTask(task.id, true, text.trim());
+                                    refreshTasksPanel();
+                                    setHudState(HudRingView.State.IDLE);
+                                    reply("File samajh gaya, Sir. Detail BRIEFING panel me hai. "
+                                            + firstSentences(text, 2));
+                                });
+                            }
+                            @Override public void onError(String message) {
+                                runOnUiThread(() -> {
+                                    center.finishTask(task.id, false, message);
+                                    refreshTasksPanel();
+                                    setHudState(HudRingView.State.IDLE);
+                                    reply("File analyze nahi hui, Sir. " + message);
+                                });
+                            }
+                        });
+            });
+        }).start();
+    }
+
+    private String displayName(Uri uri) {
+        Cursor cursor = null;
+        try {
+            cursor = getContentResolver().query(uri,
+                    new String[]{android.provider.OpenableColumns.DISPLAY_NAME},
+                    null, null, null);
+            if (cursor != null && cursor.moveToFirst()) {
+                String name = cursor.getString(0);
+                if (name != null && !name.isEmpty()) return name;
+            }
+        } catch (Exception ignored) {
+        } finally {
+            if (cursor != null) cursor.close();
+        }
+        return "file";
+    }
+
+    private String readTextFromUri(Uri uri, int maxChars) {
+        try (InputStream in = getContentResolver().openInputStream(uri)) {
+            if (in == null) return null;
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0 && out.size() < maxChars * 2) {
+                out.write(buf, 0, n);
+            }
+            String text = out.toString("UTF-8");
+            // Binary file guard: zyada control characters = text nahi hai.
+            int control = 0;
+            for (int i = 0; i < Math.min(text.length(), 4000); i++) {
+                char c = text.charAt(i);
+                if (c < 9 || (c > 13 && c < 32)) control++;
+            }
+            if (control > 40) return null;
+            return text.length() > maxChars ? text.substring(0, maxChars) : text;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private void handleClipboardCommand(String cmd, String s) {
+        ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+        String clip = "";
+        try {
+            if (cm != null && cm.hasPrimaryClip()
+                    && cm.getPrimaryClip() != null
+                    && cm.getPrimaryClip().getItemCount() > 0) {
+                CharSequence text = cm.getPrimaryClip().getItemAt(0)
+                        .coerceToText(this);
+                if (text != null) clip = text.toString();
+            }
+        } catch (Exception ignored) { }
+        if (clip.trim().isEmpty()) {
+            reply("Clipboard khaali hai, Sir. Pehle kuch copy karo.");
+            return;
+        }
+        if (!store.hasApiKey()) {
+            reply("Clipboard samajhne ke liye Gemini key chahiye, Sir.");
+            return;
+        }
+        String job;
+        if (has(s, "translate", "hindi me", "english me")) {
+            job = "Is text ko Hinglish me translate karke samjhao";
+        } else if (has(s, "correct", "sahi karo", "grammar")) {
+            job = "Is text ki grammar/spelling sahi karo, phir batao kya badla";
+        } else if (has(s, "explain", "samjhao")) {
+            job = "Is text ko simple Hinglish me samjhao";
+        } else {
+            job = "Is text ko short Hinglish me summarize karo";
+        }
+        setHudState(HudRingView.State.THINKING);
+        String clipped = clip.length() > 20000 ? clip.substring(0, 20000) : clip;
+        GeminiClient.ask(this, store.getApiKey(),
+                job + ":\n\n" + clipped, memory.contextForPrompt(),
+                new GeminiClient.Callback() {
+                    @Override public void onResult(String text) {
+                        runOnUiThread(() -> {
+                            setBriefing("Clipboard\n\n" + text.trim());
+                            setHudState(HudRingView.State.IDLE);
+                            reply(text.trim());
+                        });
+                    }
+                    @Override public void onError(String message) {
+                        runOnUiThread(() -> {
+                            setHudState(HudRingView.State.IDLE);
+                            reply("Clipboard ka kaam nahi hua, Sir. " + message);
+                        });
+                    }
+                });
+    }
+
+    // ---- Code helper & shortcuts ----
+
+    private void codeHelper(String request) {
+        if (!store.hasApiKey() && !providerConfigured()) {
+            reply("Code helper ke liye Gemini key ya provider chahiye, Sir.");
+            return;
+        }
+        setHudState(HudRingView.State.THINKING);
+        String prompt = "Code helper: " + request
+                + "\nPoora chalne wala code do, upar 2 line Hinglish explanation. "
+                + "File name bhi batao.";
+        GeminiClient.Callback callback = new GeminiClient.Callback() {
+            @Override public void onResult(String text) {
+                runOnUiThread(() -> {
+                    setBriefing(text.trim());
+                    setHudState(HudRingView.State.IDLE);
+                    addLog("JARVIS", "Code taiyaar hai, Sir. BRIEFING panel me dekho.");
+                    new AlertDialog.Builder(MainActivity.this)
+                            .setTitle("Code save karun?")
+                            .setMessage("Code app ke Documents folder me save hoga. "
+                                    + "Bina tumhare haan ke kuch save nahi hoga.")
+                            .setPositiveButton("Save karo", (d, w) -> saveCodeFile(text))
+                            .setNegativeButton("Nahi", null)
+                            .show();
+                });
+            }
+            @Override public void onError(String message) {
+                runOnUiThread(() -> {
+                    setHudState(HudRingView.State.IDLE);
+                    reply("Code nahi bana, Sir. " + message);
+                });
+            }
+        };
+        if (providerConfigured()) {
+            ProviderClient.askOpenAiCompatible(
+                    prefs().getString("provider_endpoint", ""),
+                    store.getSecret("provider"),
+                    prefs().getString("provider_model", ""),
+                    prompt, memory.contextForPrompt(),
+                    new ProviderClient.Callback() {
+                        @Override public void onResult(String text) { callback.onResult(text); }
+                        @Override public void onError(String message) { callback.onError(message); }
+                    });
+        } else {
+            GeminiClient.ask(this, store.getApiKey(), prompt,
+                    memory.contextForPrompt(), callback);
+        }
+    }
+
+    private void saveCodeFile(String text) {
+        try {
+            File dir = getExternalFilesDir(Environment.DIRECTORY_DOCUMENTS);
+            if (dir == null) dir = getFilesDir();
+            if (!dir.exists()) dir.mkdirs();
+            String name = "jarvis-code-" + System.currentTimeMillis() + ".txt";
+            File out = new File(dir, name);
+            try (java.io.FileOutputStream fos = new java.io.FileOutputStream(out)) {
+                fos.write(text.getBytes(StandardCharsets.UTF_8));
+            }
+            reply("Code save ho gaya, Sir: " + out.getAbsolutePath());
+        } catch (Exception e) {
+            reply("Code save nahi hua, Sir.");
+        }
+    }
+
+    private void showShortcuts() {
+        List<String> shortcuts = memory.customCommands();
+        if (shortcuts.isEmpty()) {
+            reply("Koi shortcut/plugin nahi hai, Sir. Sikhao aise: "
+                    + "\"jab main bolu study mode to YouTube pe lofi chalao\". "
+                    + "Downloaded plugin code JARVIS nahi chalata, sirf tumhare "
+                    + "sikhaye safe shortcuts chalte hain.");
+            return;
+        }
+        StringBuilder sb = new StringBuilder("Shortcuts / plugins, Sir:\n");
+        for (String item : shortcuts) sb.append("• ").append(item).append("\n");
+        sb.append("Mitane ke liye: \"shortcut mitao <naam>\"");
+        setBriefing(sb.toString());
+        reply(sb.toString());
+    }
+
+    // ---- Remote dashboard ----
+
+    private String remoteUrl() {
+        String ip = RemoteDashboard.localAddress();
+        return ip == null ? "Wi-Fi IP nahi mila"
+                : "http://" + ip + ":" + RemoteDashboard.PORT;
+    }
+
+    private String remoteStatusText() {
+        if (remoteDashboard != null && remoteDashboard.isRunning()) {
+            return "Remote dashboard ON hai, Sir. Same Wi-Fi par browser me kholo: "
+                    + remoteUrl() + " aur Settings wala PIN dalo. "
+                    + "Call/message/payment jaise sensitive kaam remote se nahi honge.";
+        }
+        return "Remote dashboard band hai, Sir. Settings me PIN set karke ON karo, "
+                + "phir same Wi-Fi ke browser se JARVIS ko command de sakoge.";
+    }
+
+    private void restoreRemoteDashboard() {
+        if (!prefs().getBoolean("remote_on", false)) return;
+        String pin = store.getSecret("remote_pin");
+        if (pin.length() < 4) return;
+        remoteDashboard = new RemoteDashboard(remoteHandler());
+        remoteDashboard.start(pin);
+    }
+
+    private RemoteDashboard.Handler remoteHandler() {
+        return new RemoteDashboard.Handler() {
+            @Override public String statusText() {
+                return "JARVIS v4.0\nBattery " + batteryPercent()
+                        + "% · Network " + networkLabel()
+                        + "\nMemory " + memory.factCount() + " baatein"
+                        + "\n" + localBriefing();
+            }
+            @Override public String runCommand(String command) {
+                String lower = " " + command.toLowerCase(Locale.ROOT) + " ";
+                if (has(lower, "call", "whatsapp", "telegram", "email", "sms",
+                        "message bhejo", "payment", "password", "key", "delete",
+                        "mita do", "saari yaadein")) {
+                    return "Sensitive command remote se blocked hai. Phone par confirm karo.";
+                }
+                runOnUiThread(() -> handleCommand(command));
+                return "Command phone par bhej diya: " + command;
+            }
+        };
+    }
+
+    private void applyRemoteSetting(boolean on, String pin) {
+        if (on) {
+            if (pin != null && pin.trim().length() >= 4) {
+                store.saveSecret("remote_pin", pin.trim());
+            }
+            String savedPin = store.getSecret("remote_pin");
+            if (savedPin.length() < 4) {
+                Toast.makeText(this, "Remote ke liye 4+ digit PIN dalo",
+                        Toast.LENGTH_LONG).show();
+                prefs().edit().putBoolean("remote_on", false).apply();
+                return;
+            }
+            if (remoteDashboard == null) {
+                remoteDashboard = new RemoteDashboard(remoteHandler());
+            }
+            boolean started = remoteDashboard.start(savedPin);
+            prefs().edit().putBoolean("remote_on", started).apply();
+            reply(started ? remoteStatusText()
+                    : "Remote dashboard start nahi hua, Sir. Port busy ho sakta hai.");
+        } else {
+            if (remoteDashboard != null) remoteDashboard.stop();
+            prefs().edit().putBoolean("remote_on", false).apply();
+        }
+    }
+
+    // ---- Provider Q&A ----
+
+    private void askProvider(String question) {
+        setHudState(HudRingView.State.THINKING);
+        ProviderClient.askOpenAiCompatible(
+                prefs().getString("provider_endpoint", ""),
+                store.getSecret("provider"),
+                prefs().getString("provider_model", ""),
+                question, memory.contextForPrompt(question),
+                new ProviderClient.Callback() {
+                    @Override public void onResult(String text) {
+                        runOnUiThread(() -> {
+                            if (autoMemoryOn()) {
+                                memory.addConversation("JARVIS", text.trim());
+                            }
+                            reply(text.trim());
+                        });
+                    }
+                    @Override public void onError(String message) {
+                        runOnUiThread(() -> {
+                            setHudState(HudRingView.State.IDLE);
+                            reply(message + " Gemini par wapas jaane ke liye Settings me provider band karo.");
+                        });
+                    }
+                });
+    }
+
+
     // ---------------- Google Search jawab ----------------
 
     private void askGeminiWithSearch(String question) {
@@ -2180,6 +3849,10 @@ public class MainActivity extends Activity {
     // ---------------- Gemini ----------------
 
     private void askGemini(String question) {
+        if (providerConfigured()) {
+            askProvider(question);
+            return;
+        }
         String key = store.getApiKey();
         if (key == null || key.isEmpty()) {
             reply("Is sawaal ke liye Gemini chahiye, Sir. Upar Settings me free Gemini API key dalo, "

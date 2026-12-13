@@ -24,6 +24,73 @@ Hinglish samajhta hai, gehri **male** awaaz me bolta hai, sab kuch free hai.
 - HUD window: `python pc/jarvis_pc.py --hud`
 - Poori guide: `pc/README.md`
 
+## v4.0 me naya — ULTRON-style command center (phone + PC)
+
+Design ProjectJarvisTech/ULTRON-main ke layout/style se inspired hai
+(graphite + crimson command center); code poora apna likha hai, unka
+code/assets copy nahi kiya. ULTRON CC BY-NC 4.0 hai — personal,
+non-commercial use ke liye rakho.
+
+Phone:
+- **Command center screen:** header me clock/date + state chip, centre me
+  animated reactor core (tap = robotic avatar face), waveform, SYSTEMS
+  gauges (battery/memory/storage/network), STATUS, TASKS/ROUTINES,
+  BRIEFING panel, COMMUNICATIONS log, COMMAND deck (file attach + input),
+  MIC / LIVE VOICE / INTERRUPT buttons, quick actions, footer status.
+- **Gemini Live realtime voice:** LIVE VOICE dabao — sunte hue jawab,
+  beech me bol kar rok sakte ho (barge-in), male voice (Fenrir/Charon/Orus),
+  Google Search + phone tools (app/gaana/message taiyaar/reminder/research).
+  Sophon-Realtime phone me nahi chal sakta (bada GPU chahiye), isliye
+  realtime ke liye Gemini Live lagaya hai.
+- **Briefing:** `briefing batao` — time, battery, routines, tasks, memory
+  + Google Search se latest khabar/mausam, BRIEFING panel me.
+- **Deep research:** `research karo dark web` — background task, structured
+  report sources ke saath BRIEFING panel me.
+- **Routines:** `roz subah 7 baje briefing routine lagao`,
+  `weekday raat 10 baje padhai routine`, `routines batao`,
+  `routine band karo`, `routine mitao <naam>`. Time par notification;
+  tap karne par JARVIS wo kaam karega.
+- **File intelligence:** FILE button se text/code/CSV/JSON/photo chuno —
+  summarize/analyze BRIEFING panel me.
+- **Clipboard:** `clipboard summarize karo` / translate / correct / explain.
+  `jawab copy karo` se last jawab copy.
+- **Code helper:** `code banao python me calculator` — code BRIEFING me,
+  save sirf tumhare haan par.
+- **Shortcuts/plugins:** sikhaye shortcuts hi safe plugins hain;
+  `shortcuts batao`, `shortcut mitao <naam>`. Downloaded code nahi chalta.
+- **Providers (Settings):** Gemini default; OpenAI-compatible endpoint
+  (Groq/OpenRouter/Ollama) optional. Higgs TTS 3.1 expressive male voice
+  optional (Boson key; trial credit ke baad paid). Keys phone me encrypted.
+- **Remote dashboard (Settings, default OFF):** PIN set karke ON karo,
+  same Wi-Fi browser se safe commands. Call/message/payment remote se blocked.
+- **Continuous listening:** app khula ho tab har command ke baad dobara
+  sunta hai. Screen-off wake word Vivo par guarantee nahi hai.
+- v3 ke sab functions waise hi: male voice, WhatsApp/Telegram/SMS/
+  Instagram/email taiyaar (final Send tumhara), YouTube gaana, permanent
+  memory, Google Search jawab, camera/gallery vision.
+
+PC:
+- Wahi graphite/crimson three-panel HUD: SYSTEMS gauges + network
+  sparkline, STATUS, TASKS/ROUTINES, centre reactor/face + waveform,
+  BRIEFING, COMMUNICATIONS, COMMAND deck, footer.
+- Briefing, deep research (background task), routines/reminders,
+  file/folder analyze, clipboard summarize/translate/correct, weather/
+  news/price search, code helper (save confirmation par), OpenAI-compatible
+  provider, safe custom commands, PIN remote dashboard (sensitive blocked),
+  push-to-talk, `--wake`, webcam vision (OpenCV optional), emotion-aware
+  replies, Higgs TTS optional, accent + reactor/face style.
+- **Gemini Live PC par bhi:** `pip install websockets sounddevice` ke baad
+  `live voice chalu karo` — realtime male voice, barge-in, PC tools.
+- GPU/TEMP sirf sensor mile tab; warna honest `--`.
+
+Sachchai wali limits:
+- Desktop wale kaam (mouse/keyboard control, GPU telemetry) phone APK me
+  nahi ho sakte; phone par unke barabar ke kaam diye hain.
+- Message/email ka final Send tap hamesha tumhara rahega (apps silent
+  auto-send rok ti hain).
+- Higgs trial credit khatam hone par paid hai; bina key phone/PC ki
+  male voice chalegi.
+
 ## v3.0 me naya — Male voice, message/email, gaana, permanent yaad, Google Search
 
 Phone:
