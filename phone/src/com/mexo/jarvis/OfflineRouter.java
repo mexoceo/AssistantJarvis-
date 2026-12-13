@@ -95,6 +95,27 @@ public final class OfflineRouter {
         if (greetingReply(s) != null) return Route.OFFLINE;
         if (creatorReply(s) != null) return Route.OFFLINE;
 
+        // --- v6.0 Ultron kaam ---
+        // Screen dekh ke samajhna online (vision), screenshot lena offline.
+        if (V6Engine.isScreenLook(s)) return Route.ONLINE;
+        if (V6Engine.isScreenshot(s) || V6Engine.isSystemOn(s)
+                || V6Engine.isSystemOff(s) || V6Engine.isWakePhrase(s)
+                || V6Engine.improvementNote(s) != null
+                || V6Engine.isImprovementList(s)
+                || V6Engine.isFeatureRequest(s)
+                || V6Engine.voiceChange(s) != null
+                || V6Engine.isSchedulePost(s)
+                || V6Engine.isScheduleList(s)
+                || V6Engine.isScheduleCancel(s)
+                || V6Engine.isPostHowTo(s)
+                || V6Engine.parseSendTask(s) != null
+                || has(s, "memory export", "memory import", "memory backup",
+                        "meri pasand", "kal kya baat", "mera college",
+                        "mera naam kya",
+                        "call uthao", "haan uthao", "call kaato",
+                        "accessibility", "system on", "system band")) {
+            return Route.OFFLINE;
+        }
         // --- v5.0 naye offline kaam (API bilkul nahi) ---
         if (V5Engine.modeFor(s) != null || V5Engine.recallQuery(s) != null
                 || V5Engine.parseTimerSeconds(s) > 0

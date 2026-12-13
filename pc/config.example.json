@@ -3,9 +3,10 @@
   "assistant_name": "JARVIS",
   "city": "Lucknow",
   "fast_mode": true,
+  "memory_enabled": true,
   "voice_preset": "ultron",
   "hud_accent": "crimson",
-  "hud_style": "reactor",
+  "hud_style": "face",
   "provider": "gemini",
   "openai_compatible": {
     "base_url": "https://api.example.com/v1",
@@ -33,5 +34,9 @@
     "study mode": "youtube pe lofi search karo"
   },
   "voice_intensity": 75,
-  "iot_webhook": ""
+  "iot_webhook": "",
+  "telegram_bot": {
+    "bot_token": "YAHAN_BOTFATHER_TOKEN_DALO_YA_TELEGRAM_BOT_TOKEN_ENV_USE_KARO",
+    "channel_id": "@YAHAN_APNA_CHANNEL"
+  }
 }

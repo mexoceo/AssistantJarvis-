@@ -9,11 +9,11 @@ import java.util.regex.Pattern;
  * Hinglish first: "Rahul ko Telegram pe message bhejo main kal aaunga",
  * "Open YouTube play Arijit Singh Tum Hi Ho song", etc.
  */
-final class CommandParser {
+public final class CommandParser {
 
     private CommandParser() { }
 
-    static String lower(String text) {
+    public static String lower(String text) {
         return text == null ? "" : text.toLowerCase(Locale.ROOT)
                 .replaceAll("[?.!,]", " ").replaceAll("\\s+", " ").trim();
     }
@@ -35,7 +35,7 @@ final class CommandParser {
     }
 
     /** Telegram/Instagram username without '@', or null. Emails are ignored. */
-    static String firstUsername(String cmd) {
+    public static String firstUsername(String cmd) {
         if (cmd == null) return null;
         Matcher m = USERNAME.matcher(cmd);
         if (!m.find()) return null;
@@ -47,7 +47,7 @@ final class CommandParser {
      * Message body after the first command marker:
      * "Rahul ko WhatsApp message bhejo main kal aaunga" -> "main kal aaunga".
      */
-    static String extractMessage(String cmd) {
+    public static String extractMessage(String cmd) {
         if (cmd == null) return null;
         String lower = cmd.toLowerCase(Locale.ROOT);
         String[] markers = {
@@ -83,7 +83,7 @@ final class CommandParser {
      * "telegram pe Rahul ko bolo ..." -> "rahul"
      * "whatsapp pe Rahul ko message karo ..." -> "rahul"
      */
-    static String extractRecipient(String cmd, String... channels) {
+    public static String extractRecipient(String cmd, String... channels) {
         if (cmd == null) return null;
         String s = " " + lower(cmd) + " ";
         String channelAlt = String.join("|", channels);
@@ -230,10 +230,10 @@ final class CommandParser {
      * Facts worth remembering automatically from normal talk.
      * Returns the statement to store, or null when nothing durable was said.
      */
-    static String autoLearnFact(String cmd) {
+    public static String autoLearnFact(String cmd) {
         if (cmd == null) return null;
         String s = " " + lower(cmd) + " ";
-        if (s.contains("?") || has(s, " kya ", " kaise ", " kab ", " kahan ")) {
+        if (s.contains("?") || has(s, " kya ", " kaise ", " kab ", " kahan ", " kaunsa ", " konsa ", " kaun ")) {
             // Questions are conversation history, not facts about the user.
             if (!has(s, "pasand hai", "mera naam", "telegram username")) return null;
         }
@@ -243,6 +243,9 @@ final class CommandParser {
                 " mera exam ", " mera birthday ", " meri birthday ",
                 " mera favourite ", " mera favorite ", " telegram username ",
                 " ka email ", " allergy hai ", " me padhta ", " mein padhta ",
+                " mera dost ", " meri class ", " mera course ", " meri branch ",
+                " mera subject ", " roz ", " har roz ", " mujhe pasand ",
+                " mera kaam ", " meri umar ", " mera gaon ", " mera pata ",
                 " me padhti ", " mein padhti ");
         if (s.contains(" mujhe ") && !has(s, "pasand", "allergy", "chahiye")) {
             fact = false;

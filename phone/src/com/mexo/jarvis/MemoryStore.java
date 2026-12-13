@@ -61,7 +61,7 @@ public class MemoryStore {
     private synchronized void save(List<String> items) {
         JSONArray arr = new JSONArray();
         for (String item : items) arr.put(item);
-        prefs.edit().putString(KEY_ITEMS, arr.toString()).apply();
+        prefs.edit().putString(KEY_ITEMS, arr.toString()).commit();
     }
 
     /** @return true if newly added, false if it was already remembered. */
@@ -138,7 +138,7 @@ public class MemoryStore {
             entry.put("text", clean);
             arr.put(entry);
             while (arr.length() > MAX_HISTORY) arr.remove(0);
-            prefs.edit().putString(KEY_HISTORY, arr.toString()).apply();
+            prefs.edit().putString(KEY_HISTORY, arr.toString()).commit();
         } catch (Exception ignored) { }
     }
 
@@ -275,6 +275,95 @@ public class MemoryStore {
         return true;
     }
 
+    // ---------------- Export / Import (backup + phone-PC sync) ----------------
+
+    /** Poori memory ek JSON me: facts, history, custom commands, use. */
+    public synchronized String exportJson() {
+        try {
+            JSONObject root = new JSONObject();
+            root.put("app", "mexo-jarvis");
+            root.put("version", 6);
+            root.put("exported_at", System.currentTimeMillis());
+            JSONArray facts = new JSONArray();
+            for (String f : list()) facts.put(f);
+            root.put("facts", facts);
+            root.put("history", historyArray());
+            root.put("custom_commands", jsonObject(KEY_CUSTOM));
+            root.put("use_counts", jsonObject(KEY_USE));
+            root.put("last_use", jsonObject(KEY_LAST));
+            return root.toString(2);
+        } catch (Exception e) {
+            return "{}";
+        }
+    }
+
+    /**
+     * Export file merge karo (duplicate nahi banta).
+     * Purana format bhi chalta hai: sirf facts ki list / {"facts":[...]}.
+     * @return kitni nayi baatein judi, -1 = file samajh nahi aayi.
+     */
+    public synchronized int importJson(String raw) {
+        if (raw == null || raw.trim().isEmpty()) return -1;
+        try {
+            String trimmed = raw.trim();
+            JSONArray facts;
+            JSONObject root = null;
+            if (trimmed.startsWith("[")) {
+                facts = new JSONArray(trimmed);
+            } else {
+                root = new JSONObject(trimmed);
+                facts = root.optJSONArray("facts");
+                if (facts == null) facts = root.optJSONArray("items");
+                if (facts == null) facts = root.optJSONArray("memory");
+                if (facts == null) return -1;
+            }
+            int added = 0;
+            for (int i = 0; i < facts.length(); i++) {
+                String fact = facts.optString(i, "").trim();
+                if (!fact.isEmpty() && add(fact)) added++;
+            }
+            if (root != null) {
+                JSONArray hist = root.optJSONArray("history");
+                if (hist != null) {
+                    JSONArray mine = historyArray();
+                    java.util.Set<String> seen = new HashSet<>();
+                    for (int i = 0; i < mine.length(); i++) {
+                        JSONObject e = mine.optJSONObject(i);
+                        if (e != null) seen.add(e.optLong("t") + "|"
+                                + e.optString("who") + "|" + e.optString("text"));
+                    }
+                    for (int i = 0; i < hist.length(); i++) {
+                        JSONObject e = hist.optJSONObject(i);
+                        if (e == null) continue;
+                        String key = e.optLong("t") + "|" + e.optString("who")
+                                + "|" + e.optString("text");
+                        if (!seen.contains(key)
+                                && !looksLikeSecret(e.optString("text", ""))) {
+                            mine.put(e);
+                            added++;
+                        }
+                    }
+                    while (mine.length() > MAX_HISTORY) mine.remove(0);
+                    prefs.edit().putString(KEY_HISTORY, mine.toString()).commit();
+                }
+                JSONObject custom = root.optJSONObject("custom_commands");
+                if (custom != null) {
+                    JSONArray names = custom.names();
+                    if (names != null) {
+                        for (int i = 0; i < names.length(); i++) {
+                            String trigger = names.optString(i, "");
+                            saveCustomCommand(trigger,
+                                    custom.optString(trigger, ""));
+                        }
+                    }
+                }
+            }
+            return added;
+        } catch (Exception e) {
+            return -1;
+        }
+    }
+
     // ---------------- Prompt context ----------------
 
     public synchronized String contextForPrompt() {
@@ -360,7 +449,10 @@ public class MemoryStore {
     static boolean looksLikeSecret(String text) {
         String s = text.toLowerCase(Locale.ROOT);
         return s.contains("api key") || s.contains("apikey")
-                || s.contains("password") || s.contains("otp hai")
+                || s.contains("password") || s.contains("passwd")
+                || s.contains("otp") || s.contains("pin hai")
+                || s.contains("cvv") || s.contains("secret key")
+                || s.contains("bot token") || s.contains("access token")
                 || s.matches(".*\\baiza[0-9a-z_\\-]{20,}.*")
                 || s.matches(".*\\b[0-9a-z_\\-]{40,}\\b.*");
     }

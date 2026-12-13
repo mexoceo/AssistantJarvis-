@@ -1,51 +1,72 @@
-# JARVIS v5.0 — Test Report (2026-12-13)
+# JARVIS v6.0 — Test Report
 
-Mexo ka rule: sab test karke hi APK dena. Ye raha poora hisaab.
+Mexo ki shart: pehle proper test, phir APK. Ye report wahi hai.
 
-## Pass hue tests
-- Java unit tests (`tests/TestV5.java`): **75 pass, 0 fail**
-  - Workspace modes (coding/gaming/padhai/chill/security/normal) + route
-  - Cerebro semantic recall (college/birthday hit, connections, khali query)
-  - Chronos suggestion (battery/raat/tasks), status briefing pehchan
-  - Voice warp (pitch mapping, parse number/zyada/null)
-  - Media actions (next/pause/previous/play)
-  - Quick timer parse (minute/ghanta/second/label)
-  - File command parse (find/delete/rename/undo)
-  - Network/IoT/Sentry pehchan, IoT payload
-  - Naya command parse (self-evolution lite)
-  - Regression: hii, creator, battery, torch, time, WhatsApp, memory,
-    briefing, YouTube sab OFFLINE; news/mausam/price/score/knowledge ONLINE
-- PC mock tests (`tests/test_pc_v5.py`): **42 pass, 0 fail**
-  - Pure logic (modes, recall, timer, media, IoT)
-  - Router: 13 offline + 3 online route sahi
-  - Handle mock: offline commands par **API call count = 0** verify
-  - File delete confirm mana = file bachi; haan = gayi; undo = wapas
-  - Recall handle bina API
-- Phone build: aapt2 + javac + d8 + zipalign + sign **PASS**,
-  apksigner verify v2+v3 **PASS**, badging versionCode 10 / 5.0,
-  package com.mexo.jarvis, manifest permissions check hue
-  (naye: ACCESS_NETWORK_STATE, ACCESS_WIFI_STATE, MODIFY_AUDIO_SETTINGS)
-- DEX check: CODING MODE, recall, voice_warp, iot_webhook,
-  "Created by Mexo" strings maujood
-- PC `py_compile` PASS
+## Numbers (sab pass, 0 fail)
 
-## Test ke dauraan mile aur fix hue bug
-1. Voice warp "awaaz aur gehri karo" parse nahi ho raha tha — fix.
-2. PC file delete dusri drive/filesystem par rename fail — shutil.move fix.
-3. Semantic recall me exact shabd ka bonus joda.
+| Suite | Pass | Fail |
+|---|---|---|
+| Java v5 (regression) | 75 | 0 |
+| Java v6 (naye Ultron features) | 69 | 0 |
+| PC v5 (regression) | 42 | 0 |
+| PC v6 (naye features) | 61 | 0 |
+| PC memory khaas | 57 | 0 |
+| **Kul** | **304** | **0** |
 
-## Jo test NAHI ho paya (saaf baat)
-- **Emulator available nahi tha** (SDK me emulator package hi nahi hai,
-  koi device connected nahi) — isliye APK install + launch smoke test
-  nahi hua.
-- Phone par asal mic sunna, TTS awaaz, camera, media keys ka asal asar,
-  DND permission, Wi-Fi naam (location permission bina "unknown" aa sakta
-  hai), file access (Android scoped storage) — ye sab Mexo ke phone par
-  hi confirm hoga.
-- IoT preset asal Home Assistant par test nahi hua (webhook URL hi nahi
-  hai abhi); bina URL ke app saaf mana karta hai, ye test ho gaya.
-- PC media keys Windows par hi chalengi; yahan Linux par code path
-  compile + logic test hua, asal key press nahi.
+Chalao: `bash tests/run_tests.sh`
 
-## Chalane ka tareeka
-`bash tests/run_tests.sh` (repo root se) — Java 75 + PC 42 tests.
+## Kya test hua
+
+- Har naya command parse/route: system on/off, Hey Ultron wake + uske
+  baad wala command, screen dekho [ONLINE], screenshot + folder naam
+  (Download/Ultron) + path sanitize, WhatsApp/Telegram send parse
+  (naam + message), call haan uthao/kaato, improvement note/list,
+  voice change, schedule post (kal 7 baje, shaam 6 = 18:00, 2 ghante
+  baad), caption, list/cancel/how-to, schedule serialize roundtrip.
+- File read asal bytes par: zip list + text file content, docx text,
+  file kind (zip/video/pdf/docx), duration format.
+- Offline-first: offline commands par API call count **zero** (PC mock
+  counter), online sirf news/weather/screen-vision/search par.
+- Memory khaas check:
+  - Store reload simulate karke yaad bachi (PC), purana memory format
+    (sirf list / purana dict) load + naye format me upgrade, purani
+    baat bachi.
+  - Secret save nahi hota: password/OTP/API key/bot token guard.
+  - Export-import roundtrip, duplicate nahi banta, college recall
+    ("mera college kaunsa hai" -> Bansal), pasand recall, kal ki baat.
+  - Memory OFF me seekhna/history band, ON par wapas; saari yaad
+    mitana confirm ke bina nahi hota.
+  - Phone: memory SharedPreferences me commit() se permanent, update
+    ke baad wahi format chalta hai (purani yaad bachegi), export JSON
+    Download/Ultron me, import merge.
+- Build: aapt2 + javac + d8 + zipalign + apksigner v2/v3 verify PASS,
+  badging versionCode 11 / 6.0, manifest permissions check
+  (mic, phone state, answer calls, foreground service, accessibility).
+- PC: py_compile PASS, `--command "hey ultron"` live [OFFLINE] jawab.
+- Test me mile bug fix hue: screenshot folder parse, sawaal ko fact
+  samajhna, voice warp parse, PC delete cross-filesystem, recall bonus.
+- Secret scan clean: koi API key/token code ya repo me nahi.
+
+## Demo video
+
+`Ultron-Demo.mp4` — 720x1280, ~60 sec, narration + captions.
+**Ye demo hai, asal phone recording nahi** (emulator/device available
+nahi tha) — video me saaf likha hai "Demo — asal phone par aisa
+chalega". Scenes: Ultron HUD, Hey Ultron, padhai mode, battery,
+WhatsApp Rahul ko hii, screenshot folder save, screen dekho, call
+announce, memory (college yaad rakho -> baad me recall), improvement
+note, schedule post, voice change, PC HUD, test results (304 pass).
+
+## Jo test nahi ho paya (saaf)
+
+Emulator/device available nahi tha, isliye ye Mexo ke asal phone/PC
+par confirm hoga:
+- Asal mic sunna, Hey Ultron wake screen-off par, Vivo background kill
+- Accessibility auto-send asal WhatsApp/Telegram chat me
+- MediaProjection screenshot/screen vision asal screen par
+- Call announce + haan uthao asal call par (reject Android limit par
+  depend karega)
+- PC HUD window ka asal look, wake-word voice lib ke saath
+- Telegram bot channel post asal token ke saath
+- Instagram/YouTube auto-post official API bina nahi hota — schedule
+  par caption copy + app khulta hai, Post tap Mexo ka (jhootha vaada nahi)

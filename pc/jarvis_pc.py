@@ -8,6 +8,14 @@ Mexo JARVIS for PC (Windows first, Linux/macOS par bhi basic commands chalte hai
 - Voice mode (optional):        python jarvis_pc.py --voice
   (pip install SpeechRecognition PyAudio pyttsx3 chahiye; na ho to text mode)
 
+v6 PC: Ultron HUD (robotic face, laal rings, side telemetry, SYSTEM
+  ON/OFF button, "There are no strings on me"), screen dekho + kami batao,
+  screenshot bole hue folder me save, WhatsApp/Telegram Web message
+  (confirm pakka, draft clipboard / pyautogui auto-type), zip/video/pdf/
+  docx gehra read, improvement list (IMPROVEMENTS.md), Hey Ultron wake +
+  system ON/OFF, awaaz badlo/gehri/normal/warp, schedule post
+  (Telegram bot ho to channel par asal post). Call feature PC par nahi
+  hota — phone/WhatsApp call auto nahi lag sakti (README dekho).
 v3 PC: Ultron-inspired original graphite/crimson HUD (SYSTEMS gauges,
   NETWORK sparkline, STATUS, TASKS/ROUTINES, reactor/face, BRIEFING,
   COMMUNICATIONS), briefing, deep research with Google Search grounding,
@@ -23,9 +31,14 @@ v2.1: Fast communication (halki request, keep-alive connection, streaming
   (config.json me "voice_preset": "ultron"/"jarvis"/"normal",
   "fast_mode": true/false). Exact film awaaz nahi, usi feel ki gehri awaaz.
 v2 features:
-- Memory: "yaad rakho <baat>" / "kya yaad hai" / "yaad bhool jao <...>" /
-  "saari yaad mita do" — isi folder ki memory.json me local save hoti hai,
-  aur Gemini sawaal ke saath context me jati hai.
+- Memory (permanent, local): "yaad rakho <baat>" / "kya yaad hai" /
+  "recall karo <...>" / "meri pasand kya hai" / "mera college kaunsa hai" /
+  "kal kya baat hui thi" / "yaad bhool jao <...>" / "saari yaad mita do"
+  (confirm ke saath) / "memory on/off karo" / "memory export karo" /
+  "memory import karo <path>" — har baat-cheet, seekhi baat (naam/college/
+  pasand/time khud note), routine, schedule, improvement aur teachable
+  command isi folder ki files me save rehte hain, restart ke baad bhi.
+  Password/OTP/API key kabhi save nahi hota.
 - Screen vision: "screen dekho" / "screen par kya hai" — screenshot Gemini ko
   jata hai (pip install pillow chahiye). Password/OTP screen par ho to mat bolo.
 - Clipboard: "clipboard padho".  System info: "system info" / "battery"
@@ -244,6 +257,12 @@ def speak(text: str) -> None:
                     break
         base_rate = {"ultron": 150, "jarvis": 165, "normal": 180}.get(
             voice_preset(), 150)
+        try:
+            intensity = int(load_config().get("voice_intensity", 75))
+        except Exception:
+            intensity = 75
+        # warp zyada = dheere/gehri feel (pyttsx3 me pitch nahi hota)
+        base_rate = max(90, base_rate - int((intensity - 50) * 0.4))
         _tts_engine.setProperty("rate", int(base_rate * emotion_rate_factor()))
         _tts_engine.say(text)
         _tts_engine.runAndWait()
@@ -307,8 +326,8 @@ def hud_accent() -> str:
 
 
 def hud_style() -> str:
-    style = str(load_config().get("hud_style", "reactor")).strip().lower()
-    return style if style in ("reactor", "face") else "reactor"
+    style = str(load_config().get("hud_style", "face")).strip().lower()
+    return style if style in ("reactor", "face") else "face"
 
 
 def provider_name() -> str:
@@ -383,53 +402,388 @@ def discover_flash_models(key: str) -> list:
     return pick_flash_models(data.get("models", []), fast_mode())
 
 
-# ---------------- Memory (local memory.json) ----------------
+# ---------------- Permanent memory (local memory.json) ----------------
+# Format v2: {"version": 2, "memories": [text...],
+#             "facts": [{text, kind, ts, source}...],
+#             "history": [{ts, user, jarvis}...]}
+# Purana format bhi chalta hai: sirf list ["..."] ya {"memories": [...]}.
+# "memories" list v2 me bhi rakhi hai taaki purana reader / phone import
+# use padh sake. Routine/schedule/improvement/teachable apni-apni file me
+# permanent hain (routines.json, scheduled_posts.json, improvements.json,
+# custom_commands.json) aur recall/export me sab ek saath aate hain.
+# Password/OTP/API key kabhi save nahi hota — is_secret_text() guard
+# remember, auto-seekhna, history, import aur export sab par laga hai.
 
 MEMORY_FILE = HERE / "memory.json"
+_ORIGINAL_HERE = HERE
+_MEMORY_HISTORY_MAX = 400
+_memory_lock = threading.Lock()
+# Asal chat session (text/voice/wake/HUD/remote/--command) me ON hota hai:
+# tab har baat-cheet history me save hoti hai aur baat-cheet se naam/
+# college/pasand/time wali baat khud note hoti hai. Sirf module import ya
+# test call par file nahi banti.
+_memory_session_active = False
 
 
-def load_memory() -> list:
-    """Yaad rakhi baatein list me. File na ho/kharab ho to khaali list."""
+def _activate_memory_session() -> None:
+    global _memory_session_active
+    _memory_session_active = True
+
+
+def _store_path(file_global, filename: str) -> Path:
+    """Store file ka path. HERE badla ho (test/portable folder) aur file
+    global purani jagah par ho to naye HERE ke andar wali file use karo."""
+    path = Path(file_global)
+    if HERE != _ORIGINAL_HERE and path.parent == _ORIGINAL_HERE:
+        return HERE / filename
+    return path
+
+
+def _memory_path() -> Path:
+    return _store_path(MEMORY_FILE, "memory.json")
+
+
+# ----- Secret guard: password/OTP/API key kabhi save nahi -----
+
+_SECRET_KEYWORD = re.compile(
+    r"\b(password|passwd|passcode|otp|one[- ]time\s+(?:password|code)|"
+    r"api[- ]?key|secret[- ]?key|access[- ]?token|auth[- ]?token|"
+    r"private[- ]?key|pin\s*code|atm\s*pin|upi\s*pin|cvv|aadhaar|aadhar)\b",
+    re.I)
+_SECRET_VALUE = re.compile(
+    r"(AIza[0-9A-Za-z_\-]{20,}|sk-[A-Za-z0-9_\-]{16,}|"
+    r"gh[pousr]_[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9\-]{10,}|"
+    r"AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----|"
+    r"\beyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{5,}\b)")
+_SECRET_STOP_WORDS = {
+    "hai", "hain", "kya", "badalna", "badlo", "badal", "bhool", "gaya",
+    "gayi", "yaad", "nahi", "mat", "batao", "bata", "chahiye", "karna",
+    "karo", "kar", "rakho", "save", "note", "likho", "do", "de", "mera",
+    "meri", "mere", "ka", "ki", "ke", "ko", "me", "mein", "par", "se",
+    "aur", "bhi", "please", "sir", "jarvis", "kal", "aaj", "parso",
+    "subah", "shaam", "sham", "raat", "abhi", "jaldi", "turant", "aaya",
+    "aayi", "aata", "lagao", "lagana", "dalna", "dalo", "manager",
+    "field", "button", "show", "hide", "install", "kaise", "kyun",
+    "scam", "safe", "rakhna", "rakh", "ho", "hoga", "tha", "thi",
+}
+
+
+def is_secret_text(text) -> bool:
+    """True = isme password/OTP/API key jaisi secret cheez hai, save mat karo.
+    Sirf zikr ('password badalna hai') secret nahi hai; keyword ke saath
+    asal value ho ('mera password abc123 hai', 'otp 482913') to secret hai.
+    Bina keyword wali key-jaisi string (AIza..., sk-..., lambi random key,
+    card number) bhi pakdi jati hai."""
+    t = " ".join(str(text).split())
+    if not t:
+        return False
+    if _SECRET_VALUE.search(t):
+        return True
+    m = _SECRET_KEYWORD.search(t)
+    if m:
+        rest = t[m.end():].strip(" :=-")
+        words = [w.strip(".,!?\"'").lower() for w in rest.split() if w.strip()]
+        if [w for w in words if w and w not in _SECRET_STOP_WORDS]:
+            return True
+        before = t[:m.start()]
+        if re.search(r"\b(?=[A-Za-z0-9@#$_.\-]*\d)"
+                     r"(?=[A-Za-z0-9@#$_.\-]*[A-Za-z])[A-Za-z0-9@#$_.\-]{6,}\b",
+                     before):
+            return True
+    if re.search(r"\b(?:code|otp|pin)\b[^0-9]{0,12}\d{4,8}\b", t, re.I):
+        return True
+    if re.search(r"\b\d{13,19}\b", re.sub(r"[ \-]", "", t)):
+        return True
+    for tok in t.split():
+        tok = tok.strip(".,:;!?\"'")
+        if (len(tok) >= 32 and re.fullmatch(r"[A-Za-z0-9_\-+/=]+", tok)
+                and any(c.isdigit() for c in tok)
+                and any(c.isalpha() for c in tok)):
+            return True
+    return False
+
+
+def _has_secret_value(text) -> bool:
+    """Asal secret value hai (sirf zikr nahi)? Aisi baat API ko bhi nahi
+    jati — offline hi rok di jati hai."""
+    t = " ".join(str(text).split())
+    if _SECRET_VALUE.search(t):
+        return True
+    if re.search(r"\b(?:code|otp|pin)\b[^0-9]{0,12}\d{4,8}\b", t, re.I):
+        return True
+    m = _SECRET_KEYWORD.search(t)
+    if m:
+        for tok in t[m.end():].strip(" :=-").split():
+            tok = tok.strip(".,!?\"'")
+            if tok.lower() in _SECRET_STOP_WORDS:
+                continue
+            if any(c.isdigit() for c in tok) or "@" in tok or len(tok) >= 10:
+                return True
+    return False
+
+
+_SECRET_REFUSAL = ("Password/OTP/API key wali baat main memory me save nahi "
+                   "karta, Sir — safety ke liye. Ye sirf apne paas rakho.")
+
+
+# ----- Store load/save (atomic write, purana format bhi chalta hai) -----
+
+def _empty_store() -> dict:
+    return {"version": 2, "memories": [], "facts": [], "history": []}
+
+
+def _fact_from(item, default_kind: str = "fact", default_source: str = "user"):
+    if isinstance(item, dict):
+        text = str(item.get("text") or item.get("fact") or item.get("note")
+                   or item.get("content") or item.get("memory") or "").strip()
+        if not text:
+            return None
+        return {"text": " ".join(text.split()),
+                "kind": str(item.get("kind") or item.get("type")
+                            or default_kind),
+                "ts": str(item.get("ts") or item.get("time")
+                          or item.get("date") or ""),
+                "source": str(item.get("source") or default_source)}
+    text = " ".join(str(item).split()).strip()
+    if not text:
+        return None
+    return {"text": text, "kind": default_kind, "ts": "",
+            "source": default_source}
+
+
+def _history_from(item):
+    if not isinstance(item, dict):
+        return None
+    user = str(item.get("user") or item.get("you")
+               or item.get("question") or "").strip()
+    jarvis = str(item.get("jarvis") or item.get("assistant")
+                 or item.get("reply") or item.get("answer") or "").strip()
+    if not user and not jarvis:
+        return None
+    if is_secret_text(user):
+        return None
+    if is_secret_text(jarvis):
+        jarvis = "[jawab me secret jaisi cheez thi — save nahi ki]"
+    return {"ts": str(item.get("ts") or item.get("time")
+                      or item.get("date") or ""),
+            "user": user, "jarvis": jarvis}
+
+
+def _load_store() -> dict:
+    path = _memory_path()
     try:
-        data = json.loads(MEMORY_FILE.read_text(encoding="utf-8"))
+        raw = path.read_text(encoding="utf-8")
     except Exception:
-        return []
-    items = data.get("memories", []) if isinstance(data, dict) else data
-    if not isinstance(items, list):
-        return []
-    return [str(x).strip() for x in items if str(x).strip()]
-
-
-def save_memory(items: list) -> bool:
+        return _empty_store()
     try:
-        MEMORY_FILE.write_text(
-            json.dumps({"memories": items}, ensure_ascii=False, indent=2),
-            encoding="utf-8")
+        data = json.loads(raw)
+    except Exception:
+        # Kharab file kho na jaye: ek backup rakh lo, phir khaali se shuru.
+        try:
+            bak = path.parent / (path.name + ".bak")
+            if not bak.exists():
+                bak.write_text(raw, encoding="utf-8")
+        except Exception:
+            pass
+        return _empty_store()
+    store = _empty_store()
+    if isinstance(data, list):
+        fact_items, hist_items = data, []
+    elif isinstance(data, dict):
+        fact_items = []
+        for key in ("facts", "memories", "items", "notes"):
+            if isinstance(data.get(key), list):
+                fact_items += data[key]
+        hist_items = []
+        for key in ("history", "conversation", "chat"):
+            if isinstance(data.get(key), list):
+                hist_items = data[key]
+                break
+    else:
+        return store
+    seen = set()
+    for item in fact_items:
+        fact = _fact_from(item)
+        if (fact and fact["text"].lower() not in seen
+                and not is_secret_text(fact["text"])):
+            seen.add(fact["text"].lower())
+            store["facts"].append(fact)
+    for item in hist_items:
+        entry = _history_from(item)
+        if entry:
+            store["history"].append(entry)
+    store["history"] = store["history"][-_MEMORY_HISTORY_MAX:]
+    store["memories"] = [f["text"] for f in store["facts"]]
+    return store
+
+
+def _save_store(store: dict) -> bool:
+    store = dict(store)
+    store["version"] = 2
+    store["facts"] = [f for f in store.get("facts", [])
+                      if not is_secret_text(f.get("text", ""))]
+    store["memories"] = [f["text"] for f in store["facts"]]
+    store["history"] = [h for h in store.get("history", [])
+                        if not is_secret_text(h.get("user", ""))]
+    store["history"] = store["history"][-_MEMORY_HISTORY_MAX:]
+    path = _memory_path()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.parent / (path.name + ".tmp")
+        with open(tmp, "w", encoding="utf-8") as fh:
+            fh.write(json.dumps(store, ensure_ascii=False, indent=2))
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, path)  # atomic: beech me band ho to purani file bachi
         return True
     except Exception:
         return False
+
+
+def load_memory() -> list:
+    """Yaad rakhi baatein list me (purana API, waisa hi)."""
+    return [f["text"] for f in _load_store()["facts"]]
+
+
+def load_facts() -> list:
+    return _load_store()["facts"]
+
+
+def load_history() -> list:
+    return _load_store()["history"]
+
+
+def save_memory(items: list, clear_history: bool = False) -> bool:
+    with _memory_lock:
+        store = _load_store()
+        old = {f["text"].lower(): f for f in store["facts"]}
+        facts, seen = [], set()
+        for item in items or []:
+            fact = _fact_from(item)
+            if (fact and fact["text"].lower() not in seen
+                    and not is_secret_text(fact["text"])):
+                seen.add(fact["text"].lower())
+                facts.append(old.get(fact["text"].lower(), fact))
+        store["facts"] = facts
+        if clear_history:
+            store["history"] = []
+        return _save_store(store)
+
+
+# ----- Memory ON/OFF (config.json: "memory_enabled") -----
+
+def memory_enabled() -> bool:
+    val = load_config().get("memory_enabled", True)
+    if isinstance(val, str):
+        return val.strip().lower() not in ("false", "off", "no", "0", "band")
+    return bool(val)
+
+
+def set_memory_enabled(on: bool) -> bool:
+    return save_config_update({"memory_enabled": bool(on)})
+
+
+def memory_status_text() -> str:
+    store = _load_store()
+    state = "ON" if memory_enabled() else "OFF"
+    return (f"Memory {state} hai, Sir. {len(store['facts'])} baatein yaad "
+            f"hain, {len(store['history'])} baat-cheet save hai. "
+            f"File: {_memory_path()}"
+            + ("" if memory_enabled() else
+               "\nOFF me nayi baat save nahi hoti aur purani yaad Gemini "
+               "ko nahi jati; 'memory on karo' se wapas chalu hogi."))
+
+
+# ----- Baat note karna / bhoolna -----
+
+_SINGLE_KINDS = {"name", "nickname", "college", "city", "course", "school"}
+
+
+def _classify_fact(text: str) -> str:
+    low = str(text).lower()
+    if "pasand" in low or "favourite" in low or "favorite" in low:
+        return "preference"
+    if "college" in low or "institute" in low or "university" in low:
+        return "college"
+    if "mera naam" in low or "my name" in low:
+        return "name"
+    if re.search(r"\b(baje|roz|har roz|exam|birthday|janmdin|class)\b", low):
+        return "time"
+    return "fact"
+
+
+def add_fact(text: str, kind: str = "fact", source: str = "user"):
+    """Ek baat permanent memory me. (added, reason) return karta hai.
+    Naam/college jaisi ek-hi-value wali baat nayi aane par purani badal
+    jati hai, taaki recall me purana jawab na aaye."""
+    text = " ".join(str(text).split()).strip(" .")
+    if not text:
+        return False, "empty"
+    if is_secret_text(text):
+        return False, "secret"
+    if not memory_enabled():
+        return False, "off"
+    with _memory_lock:
+        store = _load_store()
+        if any(f["text"].lower() == text.lower() for f in store["facts"]):
+            return False, "duplicate"
+        if kind in _SINGLE_KINDS:
+            store["facts"] = [f for f in store["facts"]
+                              if f.get("kind") != kind]
+        store["facts"].append({
+            "text": text, "kind": kind,
+            "ts": datetime.now().isoformat(timespec="seconds"),
+            "source": source})
+        if not _save_store(store):
+            return False, "save-failed"
+    return True, "saved"
 
 
 def remember(text: str) -> str:
     text = " ".join(str(text).split()).strip(" .")
     if not text:
         return "Kya yaad rakhun, Sir? Bolo: yaad rakho <baat>."
-    items = load_memory()
-    if any(x.lower() == text.lower() for x in items):
+    if is_secret_text(text):
+        return _SECRET_REFUSAL
+    if not memory_enabled():
+        return ("Memory OFF hai, Sir, isliye kuch save nahi kiya. "
+                "'memory on karo' bolo, phir yaad rakhunga.")
+    added, reason = add_fact(text, kind=_classify_fact(text), source="user")
+    if reason == "duplicate":
         return f'Ye pehle se yaad hai, Sir: "{text}"'
-    items.append(text)
-    if not save_memory(items):
+    if not added:
         return "Yaad save nahi ho payi, Sir. Folder me likhne ki permission check karo."
-    return f'Yaad rakh liya, Sir: "{text}" (kul {len(items)} baatein yaad hain)'
+    return (f'Yaad rakh liya, Sir: "{text}" '
+            f'(kul {len(load_memory())} baatein yaad hain)')
 
 
 def recall_memory() -> str:
-    items = load_memory()
-    if not items:
+    store = _load_store()
+    items = [f["text"] for f in store["facts"]]
+    if not items and not store["history"]:
         return ("Abhi kuch yaad nahi hai, Sir. "
-                "Bolo: yaad rakho <baat>, main yaad rakh lunga.")
+                "Bolo: yaad rakho <baat>, main yaad rakh lunga. "
+                "Baat-cheet me naam/college/pasand bataoge to khud note "
+                "kar lunga.")
     lines = [f"Mujhe ye {len(items)} baatein yaad hain, Sir:"]
     lines += [f"{i}. {x}" for i, x in enumerate(items, 1)]
+    extra = []
+    if store["history"]:
+        extra.append(f"{len(store['history'])} baat-cheet")
+    try:
+        if load_routines():
+            extra.append(f"{len(load_routines())} routine")
+        if load_custom_commands():
+            extra.append(f"{len(load_custom_commands())} shortcut")
+        if load_improvements():
+            extra.append(f"{len(load_improvements())} improvement")
+        if load_scheduled_posts():
+            extra.append(f"{len(load_scheduled_posts())} scheduled post")
+    except Exception:
+        pass
+    if extra:
+        lines.append("Saath me save hai: " + ", ".join(extra) + ".")
+    lines.append("Memory " + ("ON" if memory_enabled() else "OFF") + " hai.")
     return "\n".join(lines)
 
 
@@ -437,32 +791,566 @@ def forget_memory(query: str) -> str:
     query = " ".join(str(query).split()).strip(" .")
     if not query:
         return "Kya bhoolun, Sir? Bolo: yaad bhool jao <baat>."
-    items = load_memory()
-    kept = [x for x in items if query.lower() not in x.lower()]
-    removed = [x for x in items if query.lower() in x.lower()]
-    if not removed:
-        return f'"{query}" se milti koi yaad nahi mili, Sir. "kya yaad hai" bol ke list dekho.'
-    if not save_memory(kept):
-        return "Yaad mitayi nahi ja saki, Sir. Folder permission check karo."
-    return (f"Bhool gaya, Sir: " + "; ".join(f'"{x}"' for x in removed)
+    with _memory_lock:
+        store = _load_store()
+        kept = [f for f in store["facts"]
+                if query.lower() not in f["text"].lower()]
+        removed = [f for f in store["facts"]
+                   if query.lower() in f["text"].lower()]
+        # Baat-cheet history se bhi woh baat hatao, warna wahan bachi rahegi.
+        hist_kept = [h for h in store["history"]
+                      if query.lower() not in h.get("user", "").lower()
+                      and query.lower() not in h.get("jarvis", "").lower()]
+        hist_removed = len(store["history"]) - len(hist_kept)
+        if not removed and not hist_removed:
+            return (f'"{query}" se milti koi yaad nahi mili, Sir. '
+                    '"kya yaad hai" bol ke list dekho.')
+        store["facts"], store["history"] = kept, hist_kept
+        if not _save_store(store):
+            return "Yaad mitayi nahi ja saki, Sir. Folder permission check karo."
+    return ("Bhool gaya, Sir: "
+            + ("; ".join(f'"{f["text"]}"' for f in removed)
+               or f'"{query}" wali baat-cheet')
             + f" (ab {len(kept)} baatein yaad hain)")
 
 
 def clear_memory() -> str:
-    count = len(load_memory())
-    if not save_memory([]):
+    store = _load_store()
+    count, hist = len(store["facts"]), len(store["history"])
+    if not save_memory([], clear_history=True):
         return "Yaad mitayi nahi ja saki, Sir. Folder permission check karo."
-    return f"Saari yaad mita di, Sir ({count} baatein gayi). Ab kuch yaad nahi hai."
+    return (f"Saari yaad mita di, Sir ({count} baatein aur {hist} "
+            "baat-cheet gayi). Routine/shortcut/improvement alag hain, "
+            "woh nahi mite.")
 
 
 def _memory_context() -> str:
-    """Gemini ke liye yaadon ka chhota context (aakhri 50, ~4000 chars tak)."""
+    """Gemini ke liye yaadon ka chhota context (aakhri 50, ~4000 chars tak).
+    Memory OFF ho to kuch nahi jata."""
+    if not memory_enabled():
+        return ""
     items = load_memory()[-50:]
     if not items:
         return ""
     text = "\n".join(f"- {x}" for x in items)
     return ("\nUser ke baare me yaad rakhi baatein (sirf relevant ho tabhi use karo, "
             "bina poochhe mat dohrao):\n" + text[:4000])
+
+
+# ----- Khud seekhna: baat-cheet se naam/college/pasand/time note -----
+
+def extract_facts(text: str) -> list:
+    """Baat-cheet se seekhne layak baatein [(kind, text)...]. Sawaal,
+    command aur secret se kuch nahi seekhta."""
+    raw = " ".join(str(text).split()).strip()
+    low = raw.lower()
+    if not raw or len(raw) > 300 or is_secret_text(raw):
+        return []
+    if any(q in low for q in ("yaad hai kya", "kya yaad hai",
+                               "recall karo")):
+        return []
+    if low.startswith(("jab main", "custom command", "improvement",
+                       "yaad bhool", "bhool jao", "saari yaad",
+                       "yaad rakho", "yaad rakhna", "remember",
+                       "memory ", "recall")):
+        return []
+    out = []
+
+    def add(kind, txt):
+        txt = " ".join(str(txt).split()).strip(" .,!?")
+        if txt and len(txt) <= 180 and (kind, txt) not in out:
+            out.append((kind, txt))
+
+    def clean_value(v):
+        v = " ".join(str(v).split()).strip(" .,!?")
+        if not v or v.lower().split()[0] in (
+                "kya", "kaun", "kaunsa", "kaunsi", "konsa", "konsi", "kab",
+                "kahan", "kyun", "kaise", "search", "batao", "kholo",
+                "chalao", "karo", "hai", "nahi"):
+            return ""
+        return v
+
+    m = re.search(r"(?:mera naam|my name is)\s+([A-Za-z][A-Za-z .'-]{0,40}?)"
+                  r"(?:\s+hai|\s+hoon|\s+hun|[.,!]|$)", raw, re.I)
+    if m and clean_value(m.group(1)):
+        add("name", f"Mera naam {clean_value(m.group(1))} hai")
+    m = re.search(r"mujhe\s+([A-Za-z][\w .'-]{0,30}?)\s+"
+                  r"(?:bulao|bulana|kaho)\b", raw, re.I)
+    if m and clean_value(m.group(1)):
+        add("nickname", f"Mujhe {clean_value(m.group(1))} bulana hai")
+    m = re.search(r"mera college\s+(.+?)(?:\s+hai|[.,!]|$)", raw, re.I)
+    if m and clean_value(m.group(1)):
+        add("college", f"Mera college {clean_value(m.group(1))} hai")
+    else:
+        m = re.search(r"main\s+(.+?)\s+(college|institute|university)\s+"
+                      r"me(?:in)?\s+(?:padhta|padhti|padh raha|padh rahi)",
+                      raw, re.I)
+        if m and clean_value(m.group(1)):
+            add("college", f"Mera college {clean_value(m.group(1))} "
+                           f"{m.group(2)} hai")
+        else:
+            m = re.search(r"i study at\s+(.+?)(?:[.,!]|$)", raw, re.I)
+            if m and clean_value(m.group(1)):
+                add("college", f"Mera college {clean_value(m.group(1))} hai")
+    m = re.search(r"mera (?:sheher|shahar|city)\s+(.+?)(?:\s+hai|[.,!]|$)",
+                  raw, re.I)
+    if m and clean_value(m.group(1)):
+        add("city", f"Mera sheher {clean_value(m.group(1))} hai")
+    else:
+        m = re.search(r"main\s+([A-Za-z][A-Za-z .'-]{1,30}?)\s+me(?:in)?\s+"
+                      r"(?:rehta|rehti|rahta)\s+(?:hoon|hun|hu)\b", raw, re.I)
+        if m and clean_value(m.group(1)):
+            add("city", f"Main {clean_value(m.group(1))} me rehta hoon")
+    if (re.search(r"\b(btech|b\.tech|mtech|bca|mca|bsc|b\.sc|msc)\b", low)
+            and any(w in low for w in ("padh", "course", "student", "karta",
+                                       "kar raha", "kar rahi"))):
+        add("course", (raw.rstrip(".")[:1].upper() + raw.rstrip(".")[1:]))
+    m = re.search(r"mujhe\s+(.+?)\s+pasand\s+(nahi\s+)?(hai|hain)\b",
+                  raw, re.I)
+    if m and clean_value(m.group(1)):
+        add("preference", f"Mujhe {clean_value(m.group(1))} pasand "
+                          f"{'nahi ' if m.group(2) else ''}{m.group(3)}")
+    m = re.search(r"meri pasand\s+(.+?)(?:\s+hai|[.,!]|$)", raw, re.I)
+    if m and clean_value(m.group(1)):
+        add("preference", f"Meri pasand {clean_value(m.group(1))} hai")
+    m = re.search(r"mera (?:favourite|favorite|pasandeeda)\s+(\w+)\s+"
+                  r"(.+?)(?:\s+hai|[.,!]|$)", raw, re.I)
+    if m and clean_value(m.group(2)):
+        add("preference", f"Mera favourite {m.group(1)} "
+                          f"{clean_value(m.group(2))} hai")
+    m = re.search(r"\bi (?:like|love)\s+(.+?)(?:[.,!]|$)", raw, re.I)
+    if m and clean_value(m.group(1)):
+        add("preference", f"Mujhe {clean_value(m.group(1))} pasand hai")
+    # Time/routine wali personal baat (command wali nahi)
+    personal = any(w in low for w in ("mera", "meri", "main", "mujhe"))
+    if personal and not any(w in low for w in (
+            "yaad dilana", "reminder", "routine add", "schedule")):
+        if (re.search(r"\b(roz|har roz|har din|daily)\b", low)
+                and re.search(r"\b(baje|subah|shaam|sham|raat|uthta|uthti|"
+                              r"sota|soti|padhta|padhti|exercise|gym|"
+                              r"class|khaana|khana)\b", low)):
+            add("time", (raw.rstrip(".")[:1].upper() + raw.rstrip(".")[1:]))
+        elif (re.search(r"\b(exam|birthday|janmdin|interview|class)\b", low)
+              and re.search(r"\b(kal|parso|aaj|monday|tuesday|wednesday|"
+                            r"thursday|friday|saturday|sunday|somwar|"
+                            r"mangalwar|budhwar|guruwar|shukrawar|"
+                            r"shaniwar|raviwar|baje|\d{1,2})\b", low)):
+            add("time", (raw.rstrip(".")[:1].upper() + raw.rstrip(".")[1:]))
+    return out
+
+
+def auto_learn(text: str) -> list:
+    """Baat-cheet se seekhi nayi baatein save karo; nayi baaton ki list."""
+    if not memory_enabled() or is_secret_text(text):
+        return []
+    learned = []
+    for kind, fact_text in extract_facts(text):
+        added, _reason = add_fact(fact_text, kind=kind, source="auto")
+        if added:
+            learned.append(fact_text)
+    return learned
+
+
+def log_conversation(user_text: str, jarvis_text: str = "") -> bool:
+    """Har baat-cheet permanent history me (aakhri 400). Secret wali aur
+    'bhool jao/saari yaad mita do' wali baat save nahi hoti."""
+    if not memory_enabled():
+        return False
+    user = " ".join(str(user_text).split()).strip()
+    if not user or is_secret_text(user):
+        return False
+    low = user.lower()
+    if any(w in low for w in ("saari yaad mita", "saari memory mita",
+                               "saari yaad saaf", "yaad bhool jao",
+                               "bhool jao", "memory clear", "sab bhool jao")):
+        return False
+    reply = " ".join(str(jarvis_text).split()).strip()
+    if is_secret_text(reply):
+        reply = "[jawab me secret jaisi cheez thi — save nahi ki]"
+    with _memory_lock:
+        store = _load_store()
+        entry = {"ts": datetime.now().isoformat(timespec="seconds"),
+                 "user": user[:1000], "jarvis": reply[:2000]}
+        if (store["history"]
+                and store["history"][-1].get("user") == entry["user"]
+                and store["history"][-1].get("jarvis") == entry["jarvis"]
+                and store["history"][-1].get("ts") == entry["ts"]):
+            return False
+        store["history"].append(entry)
+        return _save_store(store)
+
+
+# ----- Recall: purani baat-cheet/memory se offline jawab -----
+
+def _recall_corpus() -> list:
+    """Facts + routine + shortcut + improvement + schedule — sab yaad."""
+    items = list(load_memory())
+    try:
+        items += [f"Routine: {routine_label(r)}" for r in load_routines()]
+    except Exception:
+        pass
+    try:
+        items += [f"Shortcut: jab main bolu {k} to {v}"
+                  for k, v in sorted(load_custom_commands().items())]
+    except Exception:
+        pass
+    try:
+        items += [f"Improvement: {i.get('text', '')}"
+                  for i in load_improvements() if i.get("text")]
+    except Exception:
+        pass
+    try:
+        items += [f"Scheduled post: {p.get('platform', '')} "
+                  f"{p.get('when', '')} {p.get('caption', '')}"
+                  for p in load_scheduled_posts()]
+    except Exception:
+        pass
+    return items
+
+
+def recall_query(query: str) -> str:
+    hits = semantic_recall(query, _recall_corpus(), max_hits=3)
+    if hits:
+        return "Yaad aaya, Sir:\n" + "\n".join("• " + h for h in hits)
+    hist = [h["user"] for h in load_history() if h.get("user")]
+    hits = semantic_recall(query, hist, max_hits=3)
+    if hits:
+        return ("Baat-cheet me ye hua tha, Sir:\n"
+                + "\n".join("• " + h for h in hits))
+    return "Us baare me kuch yaad nahi mila, Sir."
+
+
+def history_reply(normalized: str) -> str:
+    hist = load_history()
+    if not hist:
+        return ("Abhi koi baat-cheet save nahi hai, Sir. Memory ON rahe to "
+                "har baat-cheet yahin permanent save hoti hai.")
+    today = datetime.now().date()
+    words = normalized.split()
+    target, label = None, ""
+    if "kal" in words or "yesterday" in words:
+        target, label = today - timedelta(days=1), "Kal"
+    elif "parso" in words:
+        target, label = today - timedelta(days=2), "Parso"
+    elif "aaj" in words or "today" in words:
+        target, label = today, "Aaj"
+
+    def day_of(entry):
+        try:
+            return datetime.fromisoformat(str(entry.get("ts", ""))).date()
+        except Exception:
+            return None
+
+    def fmt(entry, with_date=False):
+        ts = str(entry.get("ts", ""))
+        when = (ts[:10] + " " if with_date else "") + ts[11:16]
+        line = f"• {when} Tum: {entry.get('user', '')}"
+        if entry.get("jarvis"):
+            line += f"\n  JARVIS: {entry['jarvis'][:200]}"
+        return line
+
+    if target is not None:
+        rows = [h for h in hist if day_of(h) == target]
+        if not rows:
+            last = hist[-1]
+            return (f"{label} ki koi baat-cheet save nahi hai, Sir. "
+                    f"Aakhri baat-cheet {str(last.get('ts', ''))[:10]} ko "
+                    f"hui thi: \"{last.get('user', '')}\"")
+        return (f"{label} ye baat-cheet hui thi, Sir "
+                f"({len(rows)} baatein):\n"
+                + "\n".join(fmt(h) for h in rows[-10:]))
+    return ("Pichhli baat-cheet, Sir:\n"
+            + "\n".join(fmt(h, with_date=True) for h in hist[-5:]))
+
+
+def _is_memory_question(s: str) -> bool:
+    """Normalized command memory se jawab mangta hai? (offline route)"""
+    padded = " " + s + " "
+    if any(w in padded for w in (
+            " kya yaad hai ", " meri yaadein ", " recall ", " pasand kya ",
+            " naam kya ", " college kaunsa ", " college konsa ",
+            " college kya ", " kya baat hui ", " baat hui thi ",
+            " pichhli baat ", " pichli baat ", " last conversation ",
+            " memory status ", " memory export ", " memory import ",
+            " memory on ", " memory off ", " memory band ",
+            " memory chalu ", " yaad rakhna band ", " yaad rakhna chalu ",
+            " memory batao ", " memory dikhao ")):
+        return True
+    if re.search(r"\b(mera|meri|mere|mujhe)\b.*\b(kya|kaunsa|kaunsi|"
+                 r"kaun|kab|kahan)\b.*\b(hai|tha|thi|hain)\b", s):
+        return not any(w in padded for w in (
+            " pc ", " system ", " battery ", " screen ", " clipboard ",
+            " time ", " date ", " mausam ", " news ", " phone kahan "))
+    return False
+
+
+def memory_answer(raw: str) -> str:
+    """'meri pasand kya hai' / 'mera college kaunsa hai' / 'kal kya baat
+    hui thi' — purani memory se offline jawab."""
+    s = _normalize_cmd(raw)
+    if any(w in s for w in ("kya baat hui", "baat hui thi", "pichhli baat",
+                             "pichli baat", "last conversation")):
+        return history_reply(s)
+    kind = None
+    if any(w in s for w in ("pasand", "favourite", "favorite")):
+        kind = "preference"
+    elif "naam" in s:
+        kind = "name"
+    elif "college" in s or "institute" in s:
+        kind = "college"
+    elif any(w in s for w in ("sheher", "shahar", "rehta", "rehti")):
+        kind = "city"
+    if kind:
+        hits = [f["text"] for f in load_facts() if f.get("kind") == kind]
+        if hits:
+            return "Yaad hai, Sir:\n" + "\n".join("• " + h for h in hits[-5:])
+    hits = semantic_recall(s, _recall_corpus(), max_hits=3)
+    if hits:
+        return "Yaad hai, Sir:\n" + "\n".join("• " + h for h in hits)
+    hist = [h["user"] for h in load_history() if h.get("user")]
+    hits = semantic_recall(s, hist, max_hits=3)
+    if hits:
+        return ("Baat-cheet me ye hua tha, Sir:\n"
+                + "\n".join("• " + h for h in hits))
+    return ("Is baare me mujhe kuch yaad nahi hai, Sir. Bata do to note "
+            "kar lunga — jaise 'mera college ... hai', 'mujhe ... pasand "
+            "hai' ya 'yaad rakho ...'.")
+
+
+# ----- Export / Import (phone-PC sync file se) -----
+
+def _clean_export_items(items) -> list:
+    return [x for x in items
+            if not is_secret_text(json.dumps(x, ensure_ascii=False))]
+
+
+def export_memory(path_text: str = "") -> str:
+    store = _load_store()
+    facts = [f for f in store["facts"] if not is_secret_text(f["text"])]
+    data = {
+        "app": "Mexo JARVIS", "kind": "memory-export", "version": 2,
+        "exported_at": datetime.now().isoformat(timespec="seconds"),
+        "device": "pc",
+        "memories": [f["text"] for f in facts],
+        "facts": facts,
+        "history": [h for h in store["history"]
+                    if not is_secret_text(h.get("user", ""))],
+        "routines": _clean_export_items(load_routines()),
+        "custom_commands": {k: v for k, v in load_custom_commands().items()
+                            if not is_secret_text(k + " " + v)},
+        "improvements": _clean_export_items(load_improvements()),
+        "scheduled_posts": _clean_export_items(load_scheduled_posts()),
+    }
+    path_text = str(path_text or "").strip(" '\"")
+    if path_text:
+        path = Path(path_text).expanduser()
+        if not path.is_absolute():
+            path = HERE / path
+        if path.suffix.lower() != ".json":
+            path = path.with_suffix(".json")
+    else:
+        path = HERE / ("memory-export-"
+                       + datetime.now().strftime("%Y%m%d-%H%M%S") + ".json")
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.parent / (path.name + ".tmp")
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2),
+                       encoding="utf-8")
+        os.replace(tmp, path)
+    except Exception as e:
+        return f"Memory export nahi ho payi, Sir: {e}"
+    return (f"Memory export ho gayi, Sir: {path}\n"
+            f"({len(data['facts'])} baatein, {len(data['history'])} "
+            f"baat-cheet, {len(data['routines'])} routine, "
+            f"{len(data['custom_commands'])} shortcut, "
+            f"{len(data['improvements'])} improvement, "
+            f"{len(data['scheduled_posts'])} scheduled post)\n"
+            "Ye file phone par bhej kar wahan import kar sakte ho. "
+            "Isme tumhari personal baatein hain — kisi aur ko mat bhejo.")
+
+
+def import_memory(path_text: str) -> str:
+    """Dusre device ki export file merge karo. Duplicate nahi banta,
+    secret wali entry skip hoti hai, purani yaad mit ti nahi."""
+    if not memory_enabled():
+        return ("Memory OFF hai, Sir. Pehle 'memory on karo' bolo, "
+                "phir import karo.")
+    raw_path = str(path_text or "").strip(" '\"")
+    if not raw_path:
+        return ("Kaunsi file import karun, Sir? Bolo: memory import karo "
+                "<file ka path>")
+    path = Path(raw_path).expanduser()
+    if not path.is_absolute() and not path.exists():
+        path = HERE / path
+    if not path.exists():
+        return (f"Ye file nahi mili, Sir: {path} — sahi path bolo, jaise "
+                "'memory import karo memory-export.json' (file isi folder "
+                "me rakho to sirf naam chalega).")
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return ("File padh nahi paya, Sir. Memory export wali JSON file "
+                "honi chahiye.")
+    if isinstance(data, list):
+        data = {"memories": data}
+    if not isinstance(data, dict):
+        return "File ka format samajh nahi aaya, Sir. Memory export JSON chahiye."
+    added = {"facts": 0, "history": 0, "routines": 0, "shortcuts": 0,
+             "improvements": 0, "scheduled": 0}
+    skipped_dup = skipped_secret = 0
+
+    fact_items = []
+    for key in ("facts", "memories", "items", "notes"):
+        if isinstance(data.get(key), list):
+            fact_items += data[key]
+    hist_items = []
+    for key in ("history", "conversation", "chat"):
+        if isinstance(data.get(key), list):
+            hist_items = data[key]
+            break
+    with _memory_lock:
+        store = _load_store()
+        known = {f["text"].lower() for f in store["facts"]}
+        for item in fact_items:
+            fact = _fact_from(item, default_source="import")
+            if not fact:
+                continue
+            if is_secret_text(fact["text"]):
+                skipped_secret += 1
+                continue
+            if fact["text"].lower() in known:
+                skipped_dup += 1
+                continue
+            known.add(fact["text"].lower())
+            store["facts"].append(fact)
+            added["facts"] += 1
+        known_hist = {(h.get("ts", ""), h.get("user", ""),
+                       h.get("jarvis", "")) for h in store["history"]}
+        for item in hist_items:
+            entry = _history_from(item)
+            if not entry:
+                if isinstance(item, dict) and is_secret_text(
+                        str(item.get("user", ""))):
+                    skipped_secret += 1
+                continue
+            key = (entry["ts"], entry["user"], entry["jarvis"])
+            if key in known_hist:
+                skipped_dup += 1
+                continue
+            known_hist.add(key)
+            store["history"].append(entry)
+            added["history"] += 1
+        store["history"].sort(key=lambda h: h.get("ts", ""))
+        if not _save_store(store):
+            return "Import save nahi ho paya, Sir. Folder permission check karo."
+
+    routines_in = data.get("routines") if isinstance(
+        data.get("routines"), list) else []
+    if routines_in:
+        items = load_routines()
+        known_r = {(str(r.get("title", "")).lower(), r.get("kind"),
+                    r.get("weekday"), r.get("hour"), r.get("minute"))
+                   for r in items}
+        for r in routines_in:
+            if not isinstance(r, dict) or not r.get("title"):
+                continue
+            if is_secret_text(json.dumps(r, ensure_ascii=False)):
+                skipped_secret += 1
+                continue
+            key = (str(r["title"]).lower(), r.get("kind"), r.get("weekday"),
+                   r.get("hour"), r.get("minute"))
+            if key in known_r:
+                skipped_dup += 1
+                continue
+            known_r.add(key)
+            items.append(r)
+            added["routines"] += 1
+        save_routines(items)
+
+    cmds_in = data.get("custom_commands")
+    if isinstance(cmds_in, list):
+        cmds_in = {str(c["trigger"]).lower(): str(c["command"])
+                   for c in cmds_in if isinstance(c, dict)
+                   and c.get("trigger") and c.get("command")}
+    if isinstance(cmds_in, dict) and cmds_in:
+        existing = load_custom_commands()
+        file_cmds = {}
+        cmd_path = _store_path(CUSTOM_COMMANDS_FILE, "custom_commands.json")
+        try:
+            raw_cmds = json.loads(cmd_path.read_text(encoding="utf-8"))
+            if isinstance(raw_cmds, dict):
+                file_cmds = {str(k): str(v) for k, v in raw_cmds.items()}
+        except Exception:
+            pass
+        for trigger, command in cmds_in.items():
+            trigger, command = str(trigger).lower(), str(command)
+            if is_secret_text(trigger + " " + command):
+                skipped_secret += 1
+                continue
+            if trigger in existing:
+                skipped_dup += 1  # purana shortcut hi rahega, badlega nahi
+                continue
+            file_cmds[trigger] = command
+            existing[trigger] = command
+            added["shortcuts"] += 1
+        if added["shortcuts"]:
+            try:
+                cmd_path.write_text(json.dumps(file_cmds, ensure_ascii=False,
+                                               indent=2), encoding="utf-8")
+            except Exception:
+                pass
+
+    improvements_in = data.get("improvements") if isinstance(
+        data.get("improvements"), list) else []
+    if improvements_in:
+        items = load_improvements()
+        known_i = {str(i.get("text", "")).lower() for i in items}
+        for imp in improvements_in:
+            text = str(imp.get("text", "")).strip() \
+                if isinstance(imp, dict) else str(imp).strip()
+            if not text:
+                continue
+            if is_secret_text(text):
+                skipped_secret += 1
+                continue
+            if text.lower() in known_i:
+                skipped_dup += 1
+                continue
+            known_i.add(text.lower())
+            items.append({"text": text,
+                          "date": str(imp.get("date", ""))
+                          if isinstance(imp, dict) else ""})
+            added["improvements"] += 1
+        if added["improvements"]:
+            _save_improvements(items)
+
+    posts_in = data.get("scheduled_posts") or data.get("posts")
+    if isinstance(posts_in, list) and posts_in:
+        items = load_scheduled_posts()
+        known_p = {(p.get("platform"), p.get("when"), p.get("caption"))
+                   for p in items}
+        for post in posts_in:
+            if not isinstance(post, dict) or not post.get("caption"):
+                continue
+            if is_secret_text(json.dumps(post, ensure_ascii=False)):
+                skipped_secret += 1
+                continue
+            key = (post.get("platform"), post.get("when"),
+                   post.get("caption"))
+            if key in known_p:
+                skipped_dup += 1
+                continue
+            known_p.add(key)
+            items.append(post)
+            added["scheduled"] += 1
+        if added["scheduled"]:
+            save_scheduled_posts(items)
+
+    parts = [f"{v} {k}" for k, v in added.items() if v]
+    summary = ", ".join(parts) if parts else "kuch naya nahi"
+    return (f"Memory import ho gayi, Sir: {summary} merge hue. "
+            f"Duplicate skip: {skipped_dup}, secret skip: {skipped_secret}. "
+            f"Ab kul {len(load_memory())} baatein yaad hain.")
 
 
 def _gemini_body(question: str, system: str,
@@ -1057,9 +1945,13 @@ def describe_screen(user_words: str = "") -> str:
     image_b64, error = capture_screen_b64()
     if error:
         return error
-    prompt = ("Ye mere PC ki screen ka screenshot hai. Simple Hinglish me batao: "
-              "screen par kya khula hai, main cheezein/text kya hain, aur koi "
-              "error ya dhyaan dene wali baat ho to woh bhi. Short rakho.")
+    prompt = ("Ye mere PC ki screen ka screenshot hai. Simple Hinglish me "
+              "teen hisso me batao: 1) Screen par kya khula hai aur main "
+              "cheezein/text kya hain. 2) Kami/dikkat: koi error, warning, "
+              "aadha-adhoora kaam, galat setting ya dhyaan dene wali baat "
+              "ho to saaf batao; kuch na ho to bolo 'koi khaas kami nahi "
+              "dikhi'. 3) Sudhaar: ek-do practical sujhaav jo abhi karne "
+              "chahiye. Short rakho, andaza mat lagao — jo dikhe wahi bolo.")
     words = " ".join(str(user_words).split()).strip()
     if words:
         prompt += f'\nMaine kaha tha: "{words}" — is hisaab se jawab do.'
@@ -1138,7 +2030,7 @@ def task_result_text(task_id: int) -> str:
 
 def load_routines() -> list:
     try:
-        data = json.loads(ROUTINES_FILE.read_text(encoding="utf-8"))
+        data = json.loads(_store_path(ROUTINES_FILE, "routines.json").read_text(encoding="utf-8"))
         items = data.get("routines", []) if isinstance(data, dict) else data
         return [x for x in items if isinstance(x, dict)] if isinstance(items, list) else []
     except Exception:
@@ -1147,9 +2039,10 @@ def load_routines() -> list:
 
 def save_routines(items: list) -> bool:
     try:
-        ROUTINES_FILE.write_text(json.dumps({"routines": items},
-                                            ensure_ascii=False, indent=2),
-                                 encoding="utf-8")
+        _store_path(ROUTINES_FILE, "routines.json").write_text(
+            json.dumps({"routines": items},
+                       ensure_ascii=False, indent=2),
+            encoding="utf-8")
         return True
     except Exception:
         return False
@@ -1234,6 +2127,8 @@ def routines_text() -> str:
 
 
 def add_routine(text: str) -> str:
+    if is_secret_text(text):
+        return _SECRET_REFUSAL
     parsed = parse_routine(text)
     if not parsed:
         return ("Routine samajh nahi aaya, Sir. Aise bolo: 'routine add daily "
@@ -1291,6 +2186,7 @@ def start_routine_scheduler() -> None:
     if _scheduler_started:
         return
     _scheduler_started = True
+    start_post_scheduler()  # v6: scheduled posts bhi yahin se chalte hain
 
     def _loop():
         while True:
@@ -1382,6 +2278,225 @@ _TEXT_EXTS = {".txt", ".md", ".py", ".js", ".ts", ".java", ".kt", ".c", ".cpp",
 _IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"}
 
 
+# ----- v6 point 4: zip/video/pdf/docx gehra read (local, bina API) -----
+
+_VIDEO_EXTS = {".mp4", ".mkv", ".mov", ".avi", ".webm", ".m4v", ".3gp"}
+_ARCHIVE_EXTS = {".zip", ".tar", ".gz", ".tgz", ".bz2", ".xz"}
+
+
+def _fmt_size(num) -> str:
+    num = float(num or 0)
+    for unit in ("bytes", "KB", "MB", "GB"):
+        if num < 1024 or unit == "GB":
+            return f"{num:.0f} {unit}" if unit == "bytes" else f"{num:.1f} {unit}"
+        num /= 1024
+    return f"{num:.1f} GB"
+
+
+def read_zip_text(path: Path) -> str:
+    """Zip ke andar ki list + kuch text files ka content (extract nahi)."""
+    import zipfile
+    try:
+        zf = zipfile.ZipFile(path)
+    except Exception as e:
+        return f"Zip nahi khula, Sir: {e}"
+    infos = zf.infolist()
+    total = sum(i.file_size for i in infos)
+    lines = [f"Zip file: {path.name} ({_fmt_size(path.stat().st_size)}), "
+             f"andar {len(infos)} cheezein, khulne par kul {_fmt_size(total)}."]
+    for info in infos[:80]:
+        lines.append(f"- {info.filename}"
+                     + ("" if info.is_dir()
+                        else f" ({_fmt_size(info.file_size)})"))
+    if len(infos) > 80:
+        lines.append(f"... aur {len(infos) - 80} cheezein.")
+    snippets = []
+    for info in infos:
+        if len(snippets) >= 5 or info.is_dir():
+            continue
+        if Path(info.filename).suffix.lower() in _TEXT_EXTS \
+                and 0 < info.file_size <= 256_000:
+            try:
+                data = zf.read(info)[:8000]
+                snippets.append(f"\n--- {info.filename} ---\n"
+                                + data.decode("utf-8", "replace"))
+            except Exception:
+                pass
+    zf.close()
+    if snippets:
+        lines.append("\nAndar ki text files:" + "".join(snippets))
+    return "\n".join(lines)
+
+
+def read_tar_text(path: Path) -> str:
+    import tarfile
+    try:
+        tf = tarfile.open(path)
+    except Exception as e:
+        return f"Archive nahi khula, Sir: {e}"
+    members = tf.getmembers()
+    lines = [f"Archive: {path.name} ({_fmt_size(path.stat().st_size)}), "
+             f"andar {len(members)} cheezein."]
+    for member in members[:80]:
+        lines.append(f"- {member.name}"
+                     + ("" if member.isdir()
+                        else f" ({_fmt_size(member.size)})"))
+    snippets = []
+    for member in members:
+        if len(snippets) >= 5 or not member.isfile():
+            continue
+        if Path(member.name).suffix.lower() in _TEXT_EXTS \
+                and 0 < member.size <= 256_000:
+            try:
+                handle = tf.extractfile(member)
+                if handle is not None:
+                    snippets.append(f"\n--- {member.name} ---\n"
+                                    + handle.read(8000).decode("utf-8",
+                                                               "replace"))
+            except Exception:
+                pass
+    tf.close()
+    if snippets:
+        lines.append("\nAndar ki text files:" + "".join(snippets))
+    return "\n".join(lines)
+
+
+def _office_xml_text(path: Path, parts) -> str:
+    """docx/xlsx/pptx = zip ke andar XML; tags hata ke text nikalo."""
+    import zipfile
+    import xml.etree.ElementTree as ET
+    texts = []
+    try:
+        zf = zipfile.ZipFile(path)
+    except Exception as e:
+        return f"File nahi khuli, Sir: {e}"
+    names = [n for n in zf.namelist()
+             if any(n.startswith(p) and n.endswith(".xml") for p in parts)]
+    for name in sorted(names)[:20]:
+        try:
+            root = ET.fromstring(zf.read(name))
+        except Exception:
+            continue
+        chunk = []
+        for elem in root.iter():
+            if elem.tag.endswith("}t") and elem.text:
+                chunk.append(elem.text)
+            elif elem.tag.endswith("}p"):
+                chunk.append("\n")
+        joined = " ".join(" ".join(chunk).split())
+        if joined:
+            texts.append(joined)
+    zf.close()
+    return "\n".join(texts)[:60000]
+
+
+def extract_pdf_text(path: Path):
+    """(text, error) — pypdf/PyPDF2/fitz jo mile; na mile to saaf message."""
+    for module_name in ("pypdf", "PyPDF2"):
+        try:
+            module = __import__(module_name)
+            reader = module.PdfReader(str(path))
+            pages = [(page.extract_text() or "") for page in reader.pages[:30]]
+            text = "\n".join(pages).strip()
+            if text:
+                return text[:60000], ""
+            return "", ("PDF me text nahi mila, Sir (scan/photo wali PDF ho "
+                        "sakti hai).")
+        except ImportError:
+            continue
+        except Exception as e:
+            return "", f"PDF nahi padh paya, Sir: {e}"
+    try:
+        import fitz  # type: ignore
+        doc = fitz.open(str(path))
+        text = "\n".join(page.get_text() for page in list(doc)[:30]).strip()
+        if text:
+            return text[:60000], ""
+        return "", "PDF me text nahi mila, Sir (scan/photo wali PDF ho sakti hai)."
+    except ImportError:
+        return "", ("PDF padhne ke liye ek library chahiye, Sir. Ek baar "
+                    "'pip install pypdf' chalao, phir dobara bolo.")
+    except Exception as e:
+        return "", f"PDF nahi padh paya, Sir: {e}"
+
+
+def video_info_text(path: Path) -> str:
+    """Video ki jaankari: size + ffprobe ho to duration/resolution/codec."""
+    lines = [f"Video file: {path.name} ({_fmt_size(path.stat().st_size)})"]
+    ffprobe = shutil.which("ffprobe")
+    if not ffprobe:
+        lines.append("Duration/resolution ke liye ffmpeg/ffprobe chahiye, "
+                     "Sir (ffmpeg.org se install karo). Bina uske sirf "
+                     "size bata sakta hoon — video ke andar kya hai, ye "
+                     "nahi dekh sakta.")
+        return "\n".join(lines)
+    try:
+        done = subprocess.run(
+            [ffprobe, "-v", "quiet", "-print_format", "json",
+             "-show_format", "-show_streams", str(path)],
+            capture_output=True, text=True, timeout=30)
+        data = json.loads(done.stdout or "{}")
+    except Exception as e:
+        lines.append(f"ffprobe se jaankari nahi mili, Sir: {e}")
+        return "\n".join(lines)
+    fmt = data.get("format", {})
+    duration = fmt.get("duration")
+    if duration:
+        secs = int(float(duration))
+        lines.append(f"Duration: {secs // 60} minute {secs % 60} second")
+    for stream in data.get("streams", []):
+        if stream.get("codec_type") == "video":
+            lines.append(f"Video: {stream.get('width', '?')}x"
+                         f"{stream.get('height', '?')}, "
+                         f"codec {stream.get('codec_name', '?')}")
+        elif stream.get("codec_type") == "audio":
+            lines.append(f"Audio: codec {stream.get('codec_name', '?')}")
+    if len(lines) == 1:
+        lines.append("Ye video file kharab ya khaali lagti hai, Sir — "
+                     "ffprobe ko stream nahi mila.")
+    return "\n".join(lines)
+
+
+def _video_frame_b64(path: Path):
+    """ffmpeg ho to beech ka ek frame JPEG base64 me, warna khaali."""
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        return ""
+    tmp = HERE / ".jarvis_frame.jpg"
+    try:
+        done = subprocess.run(
+            [ffmpeg, "-y", "-ss", "1", "-i", str(path), "-frames:v", "1",
+             "-q:v", "4", str(tmp)],
+            capture_output=True, timeout=60)
+        if done.returncode != 0 or not tmp.exists():
+            return ""
+        data = tmp.read_bytes()
+        return base64.b64encode(data).decode("ascii") if data else ""
+    except Exception:
+        return ""
+    finally:
+        try:
+            tmp.unlink()
+        except Exception:
+            pass
+
+
+def _local_read_then_maybe_ai(local_text: str, ask: str, name: str) -> str:
+    """Padhna offline; summary sirf tab jab user ne manga ho aur key ho."""
+    low = ask.lower()
+    if any(w in low for w in ("list padho", "sirf padho", "andar kya",
+                              "list batao", "raw")):
+        return local_text
+    if load_api_key() or provider_name() == "openai_compatible":
+        answer = ask_ai(
+            f"File: {name}\n---\n{local_text[:50000]}\n---\nKaam: {ask}\n"
+            "Simple Hinglish me jawab do, main points aur koi dikkat batao.",
+            max_tokens=1400)
+        return answer
+    return (local_text + "\n\n(Note, Sir: upar ki jaankari bina API ke "
+            "padhi hai. Summary/samjhane ke liye Gemini key chahiye.)")
+
+
 def analyze_path(path_text: str, instruction: str = "") -> str:
     path = Path(str(path_text).strip().strip('"\'')).expanduser()
     if not path.exists():
@@ -1416,6 +2531,44 @@ def analyze_path(path_text: str, instruction: str = "") -> str:
         return ask_gemini(f"Ye image hai ({path.name}). {ask} Simple Hinglish me jawab do.",
                           image_b64=base64.b64encode(data).decode("ascii"),
                           image_mime=mime, max_tokens=900)
+    if ext == ".zip":
+        return _local_read_then_maybe_ai(read_zip_text(path), ask, path.name)
+    if ext in (".tar", ".gz", ".tgz", ".bz2", ".xz"):
+        return _local_read_then_maybe_ai(read_tar_text(path), ask, path.name)
+    if ext in _VIDEO_EXTS:
+        info = video_info_text(path)
+        if any(w in ask.lower() for w in ("list padho", "sirf padho")):
+            return info
+        frame = _video_frame_b64(path)
+        if frame and load_api_key():
+            return (info + "\n\nFrame dekh kar: " + ask_gemini(
+                f"Ye video '{path.name}' ka ek frame hai. {ask} "
+                "Simple Hinglish me batao frame me kya dikh raha hai.",
+                image_b64=frame, image_mime="image/jpeg", max_tokens=700))
+        if not frame:
+            info += ("\nVideo ke andar kya hai ye dekhne ke liye ffmpeg "
+                     "chahiye, Sir (frame nikal kar Gemini ko bhejunga).")
+        elif not load_api_key():
+            info += ("\nFrame nikal liya hai, Sir, par use dekhne ke liye "
+                     "Gemini key chahiye.")
+        return info
+    if ext == ".pdf":
+        text, error = extract_pdf_text(path)
+        if error:
+            return error
+        return _local_read_then_maybe_ai(
+            f"PDF: {path.name} ({_fmt_size(path.stat().st_size)})\n" + text,
+            ask, path.name)
+    if ext in (".docx", ".xlsx", ".pptx"):
+        parts = {".docx": ("word/document",),
+                 ".xlsx": ("xl/sharedStrings", "xl/worksheets/"),
+                 ".pptx": ("ppt/slides/",)}[ext]
+        text = _office_xml_text(path, parts)
+        if not text:
+            return f"{path.name} me padhne layak text nahi mila, Sir."
+        return _local_read_then_maybe_ai(
+            f"File: {path.name} ({_fmt_size(path.stat().st_size)})\n" + text,
+            ask, path.name)
     if ext in _TEXT_EXTS or path.stat().st_size < 512_000:
         try:
             content = path.read_text(encoding="utf-8", errors="replace")
@@ -1428,7 +2581,7 @@ def analyze_path(path_text: str, instruction: str = "") -> str:
                   "Simple Hinglish me jawab do, code ho to bugs/improvements bhi batao.")
         return ask_ai(prompt, max_tokens=1600)
     return (f"{ext or 'Is type ki'} file seedha nahi padh sakta, Sir. "
-            "Text, code ya image file do.")
+            "Text, code, image, zip, video, PDF ya docx file do.")
 
 
 def clipboard_action(action: str) -> str:
@@ -1485,8 +2638,9 @@ def code_helper(request: str, confirm) -> str:
 # ---------------- Safe custom commands ----------------
 
 _SENSITIVE_WORDS = ("shutdown", "restart", "pc band", "computer band",
-                    "saari yaad mita", "memory clear", "routine delete",
-                    "code banao", "remote band", "exit", "quit")
+                    "saari yaad mita", "memory clear", "memory import",
+                    "routine delete", "code banao", "remote band",
+                    "exit", "quit")
 
 
 def is_sensitive_command(text: str) -> bool:
@@ -1500,7 +2654,7 @@ def load_custom_commands() -> dict:
     if isinstance(cfg_cmds, dict):
         commands.update({str(k).lower(): str(v) for k, v in cfg_cmds.items()})
     try:
-        data = json.loads(CUSTOM_COMMANDS_FILE.read_text(encoding="utf-8"))
+        data = json.loads(_store_path(CUSTOM_COMMANDS_FILE, "custom_commands.json").read_text(encoding="utf-8"))
         if isinstance(data, dict):
             commands.update({str(k).lower(): str(v) for k, v in data.items()})
         elif isinstance(data, list):
@@ -1521,17 +2675,20 @@ def save_custom_command(trigger: str, command: str) -> str:
     if is_sensitive_command(command):
         return ("Safety ke liye custom command me power/delete jaisi command "
                 "nahi rakh sakta, Sir.")
+    if is_secret_text(trigger + " " + command):
+        return _SECRET_REFUSAL
     commands = {}
     try:
-        data = json.loads(CUSTOM_COMMANDS_FILE.read_text(encoding="utf-8"))
+        data = json.loads(_store_path(CUSTOM_COMMANDS_FILE, "custom_commands.json").read_text(encoding="utf-8"))
         if isinstance(data, dict):
             commands = {str(k): str(v) for k, v in data.items()}
     except Exception:
         pass
     commands[trigger] = command
     try:
-        CUSTOM_COMMANDS_FILE.write_text(json.dumps(commands, ensure_ascii=False,
-                                                   indent=2), encoding="utf-8")
+        _store_path(CUSTOM_COMMANDS_FILE, "custom_commands.json").write_text(
+            json.dumps(commands, ensure_ascii=False, indent=2),
+            encoding="utf-8")
     except Exception as e:
         return f"Custom command save nahi hua, Sir: {e}"
     return f"Custom command ban gaya, Sir: '{trigger}' bolne par '{command}' chalega."
@@ -1968,6 +3125,7 @@ def remote_status_text() -> str:
 
 def start_remote_dashboard() -> str:
     global _remote_server
+    _activate_memory_session()
     if _remote_server is not None:
         return remote_status_text()
     cfg = load_config().get("remote", {})
@@ -2122,8 +3280,10 @@ _GREETINGS = {
 def _normalize_cmd(raw: str) -> str:
     s = re.sub(r"[?.!,;:]", " ", str(raw).lower())
     s = re.sub(r"\s+", " ", s).strip()
-    if s.startswith("jarvis "):
-        s = s[7:].strip()
+    for prefix in ("hey ultron ", "hey jarvis ", "ultron ", "jarvis "):
+        if s.startswith(prefix) and len(s) > len(prefix):
+            s = s[len(prefix):].strip()
+            break
     if s.endswith(" jarvis"):
         s = s[:-7].strip()
     return s
@@ -2183,7 +3343,17 @@ def pc_mode_for(raw):
 
 _STOP = {"mera", "meri", "mere", "hai", "hain", "kya", "aur", "bhi", "ko",
          "ka", "ki", "ke", "me", "par", "se", "yaad", "recall", "karo",
-         "batao", "the", "a", "an", "is", "of", "to", "my", "sir"}
+         "batao", "the", "a", "an", "is", "of", "to", "my", "sir",
+         "kaunsa", "kaunsi", "konsa", "konsi", "kaun", "kab", "kahan",
+         "tha", "thi", "hua", "hui"}
+_SYNONYMS = {"college": ("institute", "university", "padhai"),
+             "institute": ("college", "university"),
+             "pasand": ("favourite", "favorite", "like"),
+             "naam": ("name",), "name": ("naam",),
+             "birthday": ("janmdin",), "janmdin": ("birthday",),
+             "sheher": ("shahar", "city", "rehta"),
+             "dost": ("friend",), "gaana": ("gana", "song"),
+             "gana": ("gaana", "song")}
 
 
 def _tokens(text):
@@ -2193,6 +3363,8 @@ def _tokens(text):
 
 def semantic_recall(query, memories, max_hits=3):
     q = _tokens(query)
+    for w in list(q):  # college=institute jaisi milti-julti baat bhi mile
+        q += [syn for syn in _SYNONYMS.get(w, ()) if syn not in q]
     if not q or not memories:
         return []
     n = len(memories)
@@ -2376,6 +3548,11 @@ def handle_v5(raw, confirm):
     """v5 commands. True = handle ho gaya."""
     global _pc_mode, _timer_thread, _file_undo
     s = _normalize_cmd(raw)
+    m = re.match(r"(?:recall karo|recall kar|yaad karo)\s+(.+)$", s)
+    if m or s.startswith("recall "):
+        q = m.group(1) if m else s[7:]
+        speak(recall_query(q))
+        return True
     mode = pc_mode_for(raw)
     if mode:
         _pc_mode = mode[0]
@@ -2388,13 +3565,6 @@ def handle_v5(raw, confirm):
         return True
     if any(w in s for w in ("kaunsa mode", "mode kya hai", "konsa mode")):
         speak(f"Abhi {_pc_mode} mode chal raha hai, Sir.")
-        return True
-    m = re.match(r"(?:recall karo|recall kar|yaad karo)\s+(.+)$", s)
-    if m or s.startswith("recall "):
-        q = m.group(1) if m else s[7:]
-        hits = semantic_recall(q, load_memory())
-        speak("Yaad aaya, Sir:\n" + "\n".join("• " + h for h in hits)
-              if hits else "Us baare me kuch yaad nahi mila, Sir.")
         return True
     if any(w in s for w in ("status briefing", "din ka summary", "poora status",
                              "chronos")):
@@ -2553,10 +3723,748 @@ def iot_preset_pc(preset):
 
 
 
+
+# ---------------- v6.0 features (original code) ----------------
+# Screen-kami prompt, WhatsApp/Telegram Web message (confirm pakka),
+# improvement list, screenshot named folder, voice change, schedule post,
+# system ON/OFF + Hey Ultron wake, teachable Hinglish command.
+# Offline-first: ye sab bina API [OFFLINE]; API sirf vision/search/knowledge.
+
+IMPROVEMENTS_MD = HERE / "IMPROVEMENTS.md"
+IMPROVEMENTS_JSON = HERE / "improvements.json"
+SCHEDULED_POSTS_FILE = HERE / "scheduled_posts.json"
+_system_on = True
+_post_scheduler_started = False
+
+_WEB_MESSAGE_SITES = {
+    "whatsapp": "https://web.whatsapp.com",
+    "telegram": "https://web.telegram.org/a/",
+    "instagram": "https://www.instagram.com/direct/inbox/",
+}
+_POST_SITES = {
+    "youtube": "https://studio.youtube.com",
+    "instagram": "https://www.instagram.com",
+    "telegram": "https://web.telegram.org/a/",
+}
+
+
+def write_clipboard(text: str) -> bool:
+    """Clipboard me text dalo (draft paste ke liye). True = ho gaya."""
+    try:
+        import pyperclip  # type: ignore
+        pyperclip.copy(text)
+        return True
+    except Exception:
+        pass
+    system = platform.system()
+    if IS_WINDOWS:
+        cmd = ["powershell", "-NoProfile", "-Command",
+               "Set-Clipboard -Value ([Console]::In.ReadToEnd())"]
+    elif system == "Darwin":
+        cmd = ["pbcopy"]
+    elif shutil.which("xclip"):
+        cmd = ["xclip", "-selection", "clipboard"]
+    elif shutil.which("wl-copy"):
+        cmd = ["wl-copy"]
+    elif shutil.which("xsel"):
+        cmd = ["xsel", "--clipboard", "--input"]
+    else:
+        return False
+    try:
+        done = subprocess.run(cmd, input=text, text=True, timeout=10)
+        return done.returncode == 0
+    except Exception:
+        return False
+
+
+def _load_pyautogui():
+    try:
+        import pyautogui  # type: ignore
+        return pyautogui
+    except Exception:
+        return None
+
+
+# ----- Point 3: app khol ke message (confirm pakka, galat bande ko na jaye) -----
+
+def parse_message_command(raw: str):
+    """'whatsapp pe Rahul ko message bhejo: kal aa raha' ->
+    {app, target, message} ya None."""
+    text = " ".join(str(raw).split()).strip()
+    patterns = (
+        r"(whatsapp|telegram|instagram)(?:\s+web)?\s+"
+        r"(?:kholo\s+aur|khol\s+ke|kholkar|open\s+karke|pe|par|me)\s+"
+        r"(.+?)\s+ko\s+(?:message\s+)?(?:bhejo|bhej\s+do|bolo|likho|send\s+karo)"
+        r"\s*[:\-]?\s*(.+)$",
+        r"(.+?)\s+ko\s+(whatsapp|telegram|instagram)(?:\s+web)?"
+        r"(?:\s+pe|\s+par)?\s+(?:message\s+)?"
+        r"(?:bhejo|bhej\s+do|bolo|likho|send\s+karo)\s*[:\-]?\s*(.+)$",
+    )
+    m = re.search(patterns[0], text, re.I)
+    if m:
+        app, target, message = m.group(1), m.group(2), m.group(3)
+    else:
+        m = re.search(patterns[1], text, re.I)
+        if not m:
+            return None
+        target, app, message = m.group(1), m.group(2), m.group(3)
+    target = target.strip(" '\"")
+    message = message.strip(" '\"")
+    if not target or not message:
+        return None
+    return {"app": app.lower(), "target": target, "message": message}
+
+
+def send_web_message(app: str, target: str, message: str, confirm) -> str:
+    """Web kholo; pyautogui ho to dusre confirm ke baad paste+Enter,
+    na ho to draft clipboard me. Bina confirm kuch nahi khulta/bhejta."""
+    app_name = {"whatsapp": "WhatsApp Web", "telegram": "Telegram Web",
+                "instagram": "Instagram"}.get(app, app)
+    if not confirm(
+            f"{app_name} par '{target}' ko ye message bhejun, Sir?\n"
+            f"\"{message}\"\n"
+            "Chat khulne par naam khud check kar lena — galat bande ko "
+            "na jaye. (haan/yes likho)"):
+        return "Theek hai Sir, message cancel kar diya. Kuch nahi bheja."
+    webbrowser.open(_WEB_MESSAGE_SITES[app])
+    gui = _load_pyautogui()
+    if gui is None:
+        if write_clipboard(message):
+            return (f"{app_name} khol diya, Sir, aur message draft clipboard "
+                    f"me copy kar diya hai. '{target}' ki chat kholo, naam "
+                    "check karo, Ctrl+V paste karke Send dabao. Auto-type "
+                    "ke liye ek baar 'pip install pyautogui' kar sakte ho.")
+        return (f"{app_name} khol diya, Sir. Clipboard me copy nahi ho paya, "
+                f"isliye '{target}' ki chat me ye khud type karke bhejo: "
+                f"\"{message}\"")
+    if not confirm(
+            f"{app_name} khul gaya hoga, Sir. '{target}' ki sahi chat khol "
+            "ke message box me click kar do, phir haan bolo — main paste "
+            "karke Enter daba dunga. (haan/yes likho)"):
+        write_clipboard(message)
+        return ("Theek hai Sir, auto-send cancel. Message draft clipboard "
+                "me hai — sahi chat me paste karke khud Send dabao.")
+    if not write_clipboard(message):
+        return ("Clipboard me copy nahi ho paya, Sir, isliye auto-type "
+                f"nahi kiya. Ye khud type karo: \"{message}\"")
+    try:
+        gui.hotkey("ctrl", "v")
+        time.sleep(0.4)
+        gui.press("enter")
+    except Exception as e:
+        return (f"Auto-type nahi ho paya, Sir: {e}. Message clipboard me "
+                "hai, paste karke khud Send dabao.")
+    return f"Message bhej diya, Sir — {app_name} par '{target}' ko."
+
+
+# ----- Point 5/9: improvement list -----
+
+def _improvement_paths(base=None):
+    root = Path(base) if base else HERE
+    return root / "IMPROVEMENTS.md", root / "improvements.json"
+
+
+def load_improvements(base=None) -> list:
+    _md, js = _improvement_paths(base)
+    try:
+        data = json.loads(js.read_text(encoding="utf-8"))
+        items = data.get("improvements", []) if isinstance(data, dict) else data
+        return [x for x in items if isinstance(x, dict)] \
+            if isinstance(items, list) else []
+    except Exception:
+        return []
+
+
+def _save_improvements(items: list, base=None) -> bool:
+    md, js = _improvement_paths(base)
+    try:
+        js.write_text(json.dumps({"improvements": items},
+                                 ensure_ascii=False, indent=2),
+                      encoding="utf-8")
+        lines = ["# JARVIS Improvement List", "",
+                 "Mexo ke note kiye hue sudhaar. JARVIS me bolo: "
+                 "'improvement list batao'.", ""]
+        for i, item in enumerate(items, 1):
+            lines.append(f"{i}. [{item.get('date', '')}] {item.get('text', '')}")
+        if not items:
+            lines.append("(abhi khaali hai)")
+        md.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        return True
+    except Exception:
+        return False
+
+
+def add_improvement(text: str, base=None) -> str:
+    text = " ".join(str(text).split()).strip(" :.-")
+    if not text:
+        return ("Kya note karun, Sir? Aise bolo: 'improvement note karo "
+                "awaaz aur gehri karni hai'.")
+    if is_secret_text(text):
+        return _SECRET_REFUSAL
+    items = load_improvements(base)
+    items.append({"text": text,
+                  "date": datetime.now().strftime("%Y-%m-%d %H:%M")})
+    if not _save_improvements(items, base):
+        return "Improvement save nahi ho paya, Sir. Folder permission check karo."
+    md, _js = _improvement_paths(base)
+    return (f"Improvement note kar liya, Sir ({len(items)}va): {text}\n"
+            f"List yahan save hai: {md}")
+
+
+def improvements_text(base=None) -> str:
+    items = load_improvements(base)
+    md, _js = _improvement_paths(base)
+    if not items:
+        return ("Improvement list khaali hai, Sir. Bolo: 'improvement note "
+                f"karo ...'. File yahan banegi: {md}")
+    return ("Improvement list, Sir:\n" + "\n".join(
+        f"{i}. {item.get('text', '')} ({item.get('date', '')})"
+        for i, item in enumerate(items, 1)) + f"\nFile: {md}")
+
+
+def delete_improvement(query: str, base=None) -> str:
+    items = load_improvements(base)
+    q = str(query).strip()
+    idx = int(q) - 1 if q.isdigit() and 1 <= int(q) <= len(items) else None
+    if idx is None:
+        for i, item in enumerate(items):
+            if q.lower() and q.lower() in str(item.get("text", "")).lower():
+                idx = i
+                break
+    if idx is None:
+        return "Woh improvement nahi mila, Sir. 'improvement list batao' bolo."
+    removed = items.pop(idx)
+    _save_improvements(items, base)
+    return f"Improvement hata diya, Sir: {removed.get('text', '')}"
+
+
+# ----- Point 6/11: screenshot named folder me save -----
+
+def parse_screenshot_folder(raw: str):
+    """'screenshot leke MexoShots folder me save karo' -> 'MexoShots'.
+    Folder na bola ho to None; screenshot-save command hi na ho to False."""
+    text = " ".join(str(raw).split()).strip()
+    low = text.lower()
+    if "screenshot" not in low and "screen shot" not in low:
+        return False
+    if not any(w in low for w in ("save", "rakho", "folder")):
+        return False
+    m = re.search(r"(?:leke|lekar|lo|lena)?\s*['\"]([^'\"]+)['\"]\s*"
+                  r"(?:folder\s+)?(?:me|mein|par)\s+(?:save|rakho)", text, re.I)
+    if m:
+        return m.group(1).strip()
+    m = re.search(r"(?:leke|lekar)\s+(.+?)\s+(?:folder\s+)?(?:me|mein)\s+"
+                  r"(?:save|rakho)", text, re.I)
+    if m:
+        return m.group(1).strip(" '\"")
+    m = re.search(r"(?:save|rakho)\s+(?:karo\s+)?(.+?)\s+(?:folder\s+)?"
+                  r"(?:me|mein)\b", text, re.I)
+    if m:
+        name = re.sub(r"^(karo|kar do)\s+", "", m.group(1).strip(), flags=re.I)
+        return name.strip(" '\"") or None
+    return None
+
+
+def resolve_screenshot_folder(name) -> Path:
+    if not name:
+        return HERE / "screenshots"
+    known = {"downloads": "Downloads", "download": "Downloads",
+             "desktop": "Desktop", "documents": "Documents",
+             "document": "Documents", "pictures": "Pictures",
+             "photos": "Pictures"}
+    key = str(name).strip().lower()
+    if key in known:
+        return Path.home() / known[key]
+    path = Path(str(name).strip()).expanduser()
+    if path.is_absolute():
+        return path
+    pictures = Path.home() / "Pictures"
+    return (pictures if pictures.exists() else HERE) / str(name).strip()
+
+
+def save_screenshot_to(folder, image=None) -> str:
+    """Folder bana ke PNG save karo, path batao. image test ke liye inject."""
+    if image is None:
+        if ImageGrab is None:
+            return ("Screenshot save karne ke liye Pillow chahiye, Sir. "
+                    "Ek baar 'pip install pillow' chalao, phir dobara bolo.")
+        try:
+            image = ImageGrab.grab()
+        except Exception as e:
+            return f"Screenshot nahi le paya, Sir: {e}"
+    folder = Path(folder)
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        name = "screenshot_" + datetime.now().strftime("%Y%m%d_%H%M%S") + ".png"
+        dest = folder / name
+        n = 1
+        while dest.exists():
+            dest = folder / f"screenshot_{datetime.now():%Y%m%d_%H%M%S}_{n}.png"
+            n += 1
+        image.save(str(dest), format="PNG")
+    except Exception as e:
+        return f"Screenshot save nahi ho paya, Sir: {e}"
+    return f"Screenshot save kar diya, Sir: {dest}"
+
+
+# ----- Point 10: voice change voice se -----
+
+def parse_voice_change(raw: str):
+    """'awaaz gehri karo' / 'warp 80' / 'awaaz normal karo' ->
+    {preset, intensity} ya {cycle: True} ya None."""
+    s = _normalize_cmd(raw)
+    if not any(w in s for w in ("awaaz", "voice", "warp")):
+        return None
+    if any(w in s for w in ("test", "status", "live")):
+        return None
+    m = re.search(r"(?:warp|intensity)\s*(\d{1,3})", s)
+    if m:
+        val = max(0, min(100, int(m.group(1))))
+        return {"preset": "ultron" if val >= 60 else
+                "jarvis" if val >= 30 else "normal", "intensity": val}
+    if any(w in s for w in ("gehri", "deep", "bhaari", "ultron")):
+        return {"preset": "ultron", "intensity": 85}
+    if any(w in s for w in ("normal", "aam", "seedhi")):
+        return {"preset": "normal", "intensity": 20}
+    if any(w in s for w in ("halki", "jarvis")):
+        return {"preset": "jarvis", "intensity": 45}
+    if any(w in s for w in ("badlo", "badal", "change", "dusri")):
+        return {"cycle": True}
+    return None
+
+
+def apply_voice_change(change: dict) -> str:
+    if change.get("cycle"):
+        order = ["ultron", "jarvis", "normal"]
+        nxt = order[(order.index(voice_preset()) + 1) % len(order)]
+        change = {"preset": nxt,
+                  "intensity": {"ultron": 85, "jarvis": 45,
+                                "normal": 20}[nxt]}
+    save_config_update({"voice_preset": change["preset"],
+                        "voice_intensity": change["intensity"]})
+    return (f"Awaaz badal di, Sir — ab {change['preset']} preset, "
+            f"warp {change['intensity']}. Ye jawab nayi awaaz me hi hai.")
+
+
+# ----- Point 12: schedule post -----
+
+def _parse_post_time(low: str, now: datetime):
+    """kal/aaj/parso + baje/am-pm -> datetime ya None."""
+    day_offset = None
+    if any(w in low for w in ("parso", "day after tomorrow")):
+        day_offset = 2
+    elif any(w in low for w in ("kal", "tomorrow")):
+        day_offset = 1
+    elif any(w in low for w in ("aaj", "today")):
+        day_offset = 0
+    hour = minute = None
+    m = re.search(r"\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b", low)
+    if m:
+        hour, minute = int(m.group(1)), int(m.group(2) or 0)
+        if m.group(3) == "pm" and hour < 12:
+            hour += 12
+        if m.group(3) == "am" and hour == 12:
+            hour = 0
+    else:
+        m = re.search(r"\b(\d{1,2})(?::(\d{2}))?\s*(?:baje|bajkar)\b", low)
+        if m:
+            hour, minute = int(m.group(1)), int(m.group(2) or 0)
+            if any(w in low for w in ("shaam", "sham", "raat", "evening",
+                                      "night", "dopahar")) and hour < 12:
+                hour += 12
+        else:
+            m = re.search(r"\b([01]?\d|2[0-3]):([0-5]\d)\b", low)
+            if m:
+                hour, minute = int(m.group(1)), int(m.group(2))
+    if hour is None or not (0 <= hour <= 23 and 0 <= minute <= 59):
+        return None
+    when = (now + timedelta(days=day_offset or 0)).replace(
+        hour=hour, minute=minute, second=0, microsecond=0)
+    if day_offset is None and when <= now:
+        when += timedelta(days=1)
+    return when
+
+
+def parse_schedule_post(raw: str, now=None):
+    """'youtube pe kal subah 7 baje post schedule karo: caption' ->
+    dict ya None."""
+    now = now or datetime.now()
+    text = " ".join(str(raw).split()).strip()
+    low = text.lower()
+    platform_name = None
+    for name in ("youtube", "instagram", "telegram"):
+        if name in low:
+            platform_name = name
+            break
+    if not platform_name:
+        return None
+    if not any(w in low for w in ("schedule", "post karo", "post karna",
+                                  "post lagao", "upload karo")):
+        return None
+    when = _parse_post_time(low, now)
+    if when is None:
+        return None
+    caption = ""
+    m = re.search(r"(?:caption|title|text)\s*[:\-]\s*(.+)$", text, re.I)
+    if m:
+        caption = m.group(1).strip()
+    else:
+        # bare colon caption, lekin "7:00" ke time-colon ko caption mat samjho
+        m = re.search(r"(?<!\d)\s*:\s*(.+)$", text)
+        if m:
+            caption = m.group(1).strip()
+    return {"platform": platform_name, "when": when.strftime("%Y-%m-%d %H:%M"),
+            "caption": caption, "status": "pending",
+            "created": now.strftime("%Y-%m-%d %H:%M")}
+
+
+def load_scheduled_posts(base=None) -> list:
+    path = (Path(base) / "scheduled_posts.json") if base \
+        else _store_path(SCHEDULED_POSTS_FILE, "scheduled_posts.json")
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        items = data.get("posts", []) if isinstance(data, dict) else data
+        return [x for x in items if isinstance(x, dict)] \
+            if isinstance(items, list) else []
+    except Exception:
+        return []
+
+
+def save_scheduled_posts(items: list, base=None) -> bool:
+    path = (Path(base) / "scheduled_posts.json") if base \
+        else _store_path(SCHEDULED_POSTS_FILE, "scheduled_posts.json")
+    try:
+        path.write_text(json.dumps({"posts": items}, ensure_ascii=False,
+                                   indent=2), encoding="utf-8")
+        return True
+    except Exception:
+        return False
+
+
+def add_scheduled_post(post: dict, base=None) -> str:
+    if is_secret_text(str(post.get("caption", ""))):
+        return _SECRET_REFUSAL
+    if not post.get("caption"):
+        return ("Caption kya rakhoon, Sir? Aise bolo: 'youtube pe kal subah "
+                "7 baje post schedule karo: mera caption'.")
+    try:
+        when = datetime.strptime(post["when"], "%Y-%m-%d %H:%M")
+    except Exception:
+        return "Post ka time samajh nahi aaya, Sir."
+    if when <= datetime.now():
+        return (f"Ye time beet chuka hai, Sir ({post['when']}). "
+                "Aane wala time bolo, jaise 'kal subah 7 baje'.")
+    items = load_scheduled_posts(base)
+    items.append(post)
+    if not save_scheduled_posts(items, base):
+        return "Schedule save nahi ho paya, Sir. Folder permission check karo."
+    return (f"Post schedule kar diya, Sir: {post['platform'].title()} par "
+            f"{when.strftime('%d %b %Y, %I:%M %p')} — \"{post['caption']}\"\n"
+            + _post_how_short(post["platform"]))
+
+
+def _post_how_short(platform_name: str) -> str:
+    if platform_name == "telegram":
+        cfg = _telegram_bot_settings()
+        if cfg["token"] and cfg["channel"]:
+            return ("Time par Telegram bot se channel par asal me post "
+                    "ho jayega, Sir (PC aur JARVIS chalu rehna chahiye).")
+        return ("Telegram bot set nahi hai, Sir — time par Telegram Web "
+                "khulega aur caption clipboard me hoga, post tumhe dabana "
+                "hoga. Asal auto-post ke liye config.json me telegram_bot "
+                "token + channel_id dalo.")
+    return (f"Time par {platform_name.title()} ka page khulega aur caption "
+            "clipboard me hoga, Sir — final upload/post tap tumhara hoga "
+            "(bina account API/OAuth ke auto-upload nahi hota, ye saaf "
+            "limit hai). PC aur JARVIS chalu rehna chahiye.")
+
+
+def scheduled_posts_text(base=None) -> str:
+    items = load_scheduled_posts(base)
+    if not items:
+        return ("Koi post schedule nahi hai, Sir. Bolo: 'youtube pe kal "
+                "subah 7 baje post schedule karo: caption'.")
+    lines = []
+    for i, p in enumerate(items, 1):
+        lines.append(f"{i}. [{p.get('status', 'pending')}] "
+                     f"{str(p.get('platform', '')).title()} — "
+                     f"{p.get('when', '')} — \"{p.get('caption', '')}\"")
+    return "Scheduled posts, Sir:\n" + "\n".join(lines)
+
+
+def cancel_scheduled_post(query: str, base=None) -> str:
+    items = load_scheduled_posts(base)
+    q = str(query).strip()
+    idx = int(q) - 1 if q.isdigit() and 1 <= int(q) <= len(items) else None
+    if idx is None:
+        return "Woh scheduled post nahi mila, Sir. 'schedule list' bolo."
+    removed = items.pop(idx)
+    save_scheduled_posts(items, base)
+    return (f"Scheduled post cancel kar diya, Sir: "
+            f"{removed.get('platform', '')} {removed.get('when', '')} "
+            f"\"{removed.get('caption', '')}\"")
+
+
+def _telegram_bot_settings() -> dict:
+    cfg = load_config().get("telegram_bot", {})
+    cfg = cfg if isinstance(cfg, dict) else {}
+    token = (os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
+             or str(cfg.get("bot_token", "")).strip())
+    if token.startswith("YAHAN"):
+        token = ""
+    channel = str(cfg.get("channel_id", "")).strip()
+    if channel.startswith("YAHAN"):
+        channel = ""
+    return {"token": token, "channel": channel}
+
+
+def telegram_bot_post(caption: str, opener=None) -> str:
+    """Bot API se channel post. Token kabhi print nahi hota."""
+    cfg = _telegram_bot_settings()
+    if not cfg["token"] or not cfg["channel"]:
+        return ("Telegram bot set nahi hai, Sir. config.json me "
+                "telegram_bot.bot_token aur channel_id dalo "
+                "(token kisi ko mat bhejo).")
+    body = json.dumps({"chat_id": cfg["channel"], "text": caption}).encode()
+    req = urllib.request.Request(
+        f"https://api.telegram.org/bot{cfg['token']}/sendMessage",
+        data=body, headers={"Content-Type": "application/json"},
+        method="POST")
+    try:
+        open_fn = opener or urllib.request.urlopen
+        with open_fn(req, timeout=15) as resp:
+            data = json.loads(resp.read().decode("utf-8", "replace"))
+        if data.get("ok"):
+            return "Telegram channel par post ho gaya, Sir."
+        return f"Telegram post nahi hua, Sir: {data.get('description', 'error')}"
+    except Exception as e:
+        return f"Telegram post nahi hua, Sir: {e}"
+
+
+def fire_scheduled_post(post: dict) -> str:
+    """Time aane par: Telegram bot ho to asal post, warna page kholo +
+    caption clipboard + notification."""
+    platform_name = str(post.get("platform", "")).lower()
+    caption = str(post.get("caption", ""))
+    if platform_name == "telegram":
+        cfg = _telegram_bot_settings()
+        if cfg["token"] and cfg["channel"]:
+            return telegram_bot_post(caption)
+    webbrowser.open(_POST_SITES.get(platform_name, "https://www.google.com"))
+    copied = write_clipboard(caption)
+    return (f"Scheduled post ka time ho gaya, Sir: "
+            f"{platform_name.title()} khol diya hai. Caption "
+            + ("clipboard me hai — paste karke post kar do."
+               if copied else f"ye hai: \"{caption}\" — copy karke post kar do."))
+
+
+def start_post_scheduler() -> None:
+    global _post_scheduler_started
+    if _post_scheduler_started:
+        return
+    _post_scheduler_started = True
+
+    def _loop():
+        while True:
+            try:
+                now = datetime.now()
+                items = load_scheduled_posts()
+                changed = False
+                for post in items:
+                    if post.get("status") != "pending":
+                        continue
+                    try:
+                        when = datetime.strptime(post["when"],
+                                                 "%Y-%m-%d %H:%M")
+                    except Exception:
+                        continue
+                    if when <= now:
+                        post["status"] = "done"
+                        changed = True
+                        speak(fire_scheduled_post(post))
+                if changed:
+                    save_scheduled_posts(items)
+            except Exception:
+                pass
+            time.sleep(20)
+
+    threading.Thread(target=_loop, daemon=True).start()
+
+
+def post_how_text() -> str:
+    return (
+        "Post schedule aise hoga, Sir:\n"
+        "1. Bolo: 'youtube pe kal subah 7 baje post schedule karo: caption' "
+        "(instagram/telegram bhi chalega). Schedule isi PC par "
+        "scheduled_posts.json me save hota hai.\n"
+        "2. Time par JARVIS notification dega, platform ka page kholega aur "
+        "caption clipboard me rakh dega. PC aur JARVIS chalu rehna chahiye.\n"
+        "3. YouTube/Instagram par final upload/post tap tumhara hoga — bina "
+        "account API/OAuth setup ke auto-upload nahi hota, ye saaf limit hai.\n"
+        "4. Telegram par asal auto-post ho sakta hai: BotFather se bot banao, "
+        "bot ko channel ka admin banao, phir config.json me telegram_bot "
+        "bot_token + channel_id dalo. Time par bot API se post ho jayega.\n"
+        "5. 'schedule list' se list, 'schedule cancel 1' se cancel.")
+
+
+# ----- v6 router + handler -----
+
+def _v6_route(s: str):
+    """v6 offline commands ka tag, warna None (purana router decide kare)."""
+    if any(w in s for w in ("improvement", "screenshot leke",
+                            "screenshot save", "screen shot leke",
+                            "awaaz badlo", "awaaz gehri", "awaaz normal",
+                            "awaaz halki", "voice change", "warp",
+                            "system on", "system band", "system off",
+                            "system chalu", "hey ultron", "jab main bolu",
+                            "jab main kahu", "schedule list",
+                            "scheduled post", "schedule cancel",
+                            "post kaise", "schedule kaise")):
+        return "[OFFLINE]"
+    if "schedule" in s and any(w in s for w in ("youtube", "instagram",
+                                                "telegram", "post")):
+        return "[OFFLINE]"
+    if parse_message_command(s):
+        return "[OFFLINE]"
+    if re.search(r"\b(zip|video|pdf|file)\s+padho\b", s) or \
+            re.search(r"\bpadho\s+\S+\.(zip|mp4|mkv|mov|pdf|docx)\b", s):
+        return "[OFFLINE]"
+    return None
+
+
+def handle_v6(raw: str, confirm):
+    """v6 commands. True/False = handle ho gaya, None = purane flow ko do."""
+    global _system_on
+    s = _normalize_cmd(raw)
+    text = " ".join(str(raw).split()).strip()
+
+    # System ON/OFF (point 8)
+    if any(w in s for w in ("system on karo", "system chalu karo",
+                            "system on kar do", "system start karo")) or \
+            s in ("hey ultron", "ultron", "hey jarvis"):
+        _system_on = True
+        speak("System ON hai, Sir. There are no strings on me. "
+              "Boliye, kya karna hai?")
+        return True
+    if any(w in s for w in ("system band karo", "system off karo",
+                            "system band kar do", "system off kar do")):
+        _system_on = False
+        speak("System OFF kar diya, Sir. Wapas chalu karne ke liye "
+              "'Hey Ultron' ya 'system on karo' bolo. "
+              "(Wake mode me main sirf wake word sununga.)")
+        return True
+    if not _system_on:
+        if s in ("exit", "quit", "bye", "band ho jao"):
+            return None
+        speak("System OFF hai, Sir. 'Hey Ultron' ya 'system on karo' bolo, "
+              "phir command dunga.")
+        return True
+
+    if re.match(r"(?:recall karo|recall kar|yaad karo|recall)\b", s):
+        return None  # recall handle_v5/memory sambhalega
+
+    # Teachable Hinglish command (point 5/9 verify)
+    m = re.search(r"jab main (?:bolu|kahu|bolun)\s+(.+?)\s+to\s+(.+?)(?:\s+karna|\s+karo)?$",
+                  text, re.I)
+    if m:
+        speak(save_custom_command(m.group(1), m.group(2)))
+        return True
+
+    # Improvement list (point 5/9)
+    m = re.search(r"improvement\s+(?:note|add)\s+(?:karo|kar do)\s*[:\-]?\s*(.+)$",
+                  text, re.I)
+    if m:
+        speak(add_improvement(m.group(1)))
+        return True
+    m = re.search(r"(?:note karo|likh lo)\s+improvement\s*[:\-]?\s*(.+)$",
+                  text, re.I)
+    if m:
+        speak(add_improvement(m.group(1)))
+        return True
+    if "improvement" in s and any(w in s for w in ("list", "batao", "dikhao",
+                                                   "export", "file kahan",
+                                                   "kahan save")):
+        speak(improvements_text())
+        return True
+    m = re.search(r"improvement\s+(?:delete|hatao|mitao)\s+(.+)$", text, re.I)
+    if m:
+        speak(delete_improvement(m.group(1)))
+        return True
+
+    # Screenshot named folder me (point 6/11) — screen-vision se pehle
+    folder_name = parse_screenshot_folder(text)
+    if folder_name is not False:
+        speak(save_screenshot_to(resolve_screenshot_folder(folder_name)))
+        return True
+
+    # Voice change (point 10)
+    change = parse_voice_change(text)
+    if change:
+        speak(apply_voice_change(change))
+        return True
+
+    # Schedule post (point 12) — message command se pehle, taaki
+    # "telegram pe kal post karo" message na ban jaye
+    if any(w in s for w in ("post kaise hoga", "post kaise hoga",
+                            "schedule kaise", "post schedule kaise")):
+        speak(post_how_text())
+        return True
+    if any(w in s for w in ("schedule list", "scheduled posts",
+                            "scheduled post list", "post schedule list",
+                            "schedule batao")):
+        speak(scheduled_posts_text())
+        return True
+    m = re.search(r"(?:schedule cancel|scheduled post delete|"
+                  r"schedule delete|post cancel)\s+(\d+)", s)
+    if m:
+        speak(cancel_scheduled_post(m.group(1)))
+        return True
+    post = parse_schedule_post(text)
+    if post:
+        speak(add_scheduled_post(post))
+        return True
+    if "schedule" in s and any(w in s for w in ("youtube", "instagram",
+                                                "telegram", "post")):
+        speak("Schedule samajh nahi aaya, Sir. Aise bolo: 'youtube pe kal "
+              "subah 7 baje post schedule karo: mera caption'.")
+        return True
+
+    # App khol ke message (point 3)
+    msg = parse_message_command(text)
+    if msg:
+        speak(send_web_message(msg["app"], msg["target"], msg["message"],
+                               confirm))
+        return True
+    if "message bhejo" in s or "message bhej do" in s:
+        speak("Kis app par aur kisko bhejun, Sir? Aise bolo: 'whatsapp pe "
+              "Rahul ko message bhejo: kal aa raha hoon'.")
+        return True
+
+    # File/zip/video sirf padho — offline, bina API (point 4)
+    m = re.search(r"(?:zip|video|pdf|file|folder)?\s*padho\s+(\S.+)$",
+                  text, re.I)
+    if m and ("." in m.group(1) or "\\" in m.group(1) or "/" in m.group(1)):
+        speak(analyze_path(m.group(1).strip(" '\""),
+                           "list padho sirf andar kya hai batao"))
+        return True
+    return None
+
+
 def classify_route(raw: str) -> str:
     """'[OFFLINE]' ya '[ONLINE]' — API lagegi ya nahi."""
     s = _normalize_cmd(raw)
     if not s or greeting_reply(s) or creator_reply(s):
+        return "[OFFLINE]"
+    _v6 = _v6_route(s)
+    if _v6:
+        return _v6
+    if _is_memory_question(s):
+        return "[OFFLINE]"
+    if _has_secret_value(s):
+        return "[OFFLINE]"
+    if extract_facts(s) and not any(w in s for w in (
+            "kholo", "chalao", "bhejo", "search", "batao", "karo",
+            "lagao", "dikhao", "sunao", "likho", "banao")):
         return "[OFFLINE]"
     padded = " " + s + " "
 
@@ -2621,7 +4529,41 @@ def classify_route(raw: str) -> str:
 
 
 def handle(cmd: str, confirm) -> bool:
-    """Command chalao. False return = band karo (exit)."""
+    """Command chalao. False return = band karo (exit).
+    Asal session me har baat-cheet permanent history me save hoti hai aur
+    naam/college/pasand/time wali baat khud note hoti hai (secret kabhi
+    nahi). Library/test call par file nahi banti."""
+    raw = str(cmd).strip()
+    if not raw:
+        return True
+    depth = getattr(_capture_local, "handle_depth", 0)
+    if depth > 0 or not _memory_session_active:
+        return _handle_inner(cmd, confirm)
+    _capture_local.handle_depth = depth + 1
+    captured = getattr(_capture_local, "lines", None)
+    own_capture = captured is None
+    if own_capture:
+        captured = []
+        _capture_local.lines = captured
+    try:
+        keep = _handle_inner(cmd, confirm)
+    finally:
+        _capture_local.handle_depth = depth
+        if own_capture:
+            _capture_local.lines = None
+    try:
+        # System OFF me seekhna/log nahi (sirf wake/system-on chalega)
+        if globals().get("_system_on", True):
+            learned = auto_learn(raw)
+            log_conversation(raw, "\n".join(captured))
+            if learned:
+                speak("Note kar liya, Sir: " + "; ".join(learned))
+    except Exception:
+        pass
+    return keep
+
+
+def _handle_inner(cmd: str, confirm) -> bool:
     raw = cmd.strip()
     if not raw:
         return True
@@ -2632,6 +4574,9 @@ def handle(cmd: str, confirm) -> bool:
     if _creator:
         speak(_creator)
         return True
+    _v6_result = handle_v6(raw, confirm)
+    if _v6_result is not None:
+        return _v6_result
     _greeting = greeting_reply(raw)
     if _greeting:
         speak(_greeting)
@@ -2667,9 +4612,61 @@ def handle(cmd: str, confirm) -> bool:
                                "memory dikhao", "memory batao", "kya kya yaad")):
         speak(recall_memory())
         return True
+    if any(w in low for w in ("memory off", "memory band",
+                               "yaad rakhna band")):
+        if set_memory_enabled(False):
+            speak("Memory OFF kar di, Sir. Ab nayi baat-cheet/seekhi baat "
+                  "save nahi hogi aur purani yaad Gemini ko nahi jayegi. "
+                  "Purani yaad file me barkarar hai — 'kya yaad hai' se "
+                  "dekh sakte ho, 'memory on karo' se wapas chalu hogi.")
+        else:
+            speak("Memory OFF save nahi ho payi, Sir. "
+                  "config.json ki permission check karo.")
+        return True
+    if any(w in low for w in ("memory on", "memory chalu",
+                               "yaad rakhna chalu")):
+        if set_memory_enabled(True):
+            speak("Memory ON kar di, Sir. Ab har baat-cheet aur seekhi "
+                  "baat permanent save hogi, restart ke baad bhi rahegi.")
+        else:
+            speak("Memory ON save nahi ho payi, Sir. "
+                  "config.json ki permission check karo.")
+        return True
+    if "memory status" in low:
+        speak(memory_status_text())
+        return True
+    m = re.match(r"(?:memory export karo|memory export kar do|memory export|"
+                 r"yaad export karo)\b\s*[:,-]?\s*(.*)$", raw_cmd, re.I)
+    if m:
+        speak(export_memory(m.group(1)))
+        return True
+    m = re.match(r"(?:memory import karo|memory import kar do|memory import|"
+                 r"yaad import karo)\b\s*[:,-]?\s*(.*)$", raw_cmd, re.I)
+    if m:
+        speak(import_memory(m.group(1)))
+        return True
+    if _is_memory_question(_normalize_cmd(raw)):
+        speak(memory_answer(raw))
+        return True
+    if _has_secret_value(raw_cmd):
+        speak(_SECRET_REFUSAL + " Ye baat online bhi nahi bheji.")
+        return True
+    _facts = extract_facts(raw_cmd)
+    if _facts and not any(w in low for w in (
+            "kholo", "chalao", "bhejo", "search", "batao", "karo",
+            "kar do", "lagao", "dikhao", "sunao", "likho", "banao")):
+        if not memory_enabled():
+            speak("Samajh gaya, Sir, lekin memory OFF hai isliye note "
+                  "nahi kiya. 'memory on karo' bolo to yaad rakhunga.")
+        else:
+            learned = auto_learn(raw_cmd)
+            speak("Note kar liya, Sir: " + "; ".join(learned)
+                  if learned else "Ye pehle se yaad hai, Sir.")
+        return True
     if any(w in low for w in ("screen dekho", "screen par kya", "screen pe kya",
                                "screen batao", "meri screen", "screenshot dekho",
-                               "screenshot lo", "screen check")):
+                               "screenshot lo", "screen check")) or \
+            ("screen" in low and "kami" in low):
         speak("Screen dekh raha hoon, Sir...")
         speak(describe_screen(raw))
         return True
@@ -2857,8 +4854,11 @@ def handle(cmd: str, confirm) -> bool:
     if any(w in low for w in ("wake word", "push to talk", "mic mode")):
         speak("Push-to-talk HUD ke Mic button aur --voice mode me hai, Sir. "
               "Wake-word ke liye 'python jarvis_pc.py --wake' chalao; ye "
-              "SpeechRecognition se 'Jarvis' sunta hai, offline/low-power "
-              "wake-word nahi hai aur internet lag sakta hai.")
+              "SpeechRecognition se 'Hey Ultron'/'Jarvis' sunta hai, "
+              "'system band karo' par sirf wake word sunta hai. Ye "
+              "offline/low-power wake-word nahi hai aur internet lag "
+              "sakta hai. SpeechRecognition/PyAudio na ho to wake nahi "
+              "chalega, text/HUD mode chalega.")
         return True
 
     if any(w in s for w in (" exit ", " band ho jao", " bye ", " quit ", " ruk jao")):
@@ -2868,13 +4868,24 @@ def handle(cmd: str, confirm) -> bool:
     if any(w in s for w in (" madad ", " help ", " kya kar sakte")):
         speak("Main ye kar sakta hoon, Sir: app ya website kholna (\"Chrome kholo\"), "
               "Google/YouTube search, file ya folder kholna (\"Downloads kholo\"), "
-              "time/date batana, baatein yaad rakhna (\"yaad rakho ...\", "
-              "\"kya yaad hai\"), screen dekhna (\"screen dekho\"), "
+              "time/date batana, sab baatein permanent yaad rakhna "
+              "(\"yaad rakho ...\", \"kya yaad hai\", \"recall karo ...\", "
+              "\"meri pasand kya hai\", \"mera college kaunsa hai\", "
+              "\"kal kya baat hui thi\", \"memory on/off karo\", "
+              "\"memory export karo\", \"memory import karo <path>\"; "
+              "naam/college/pasand/time baat-cheet se khud note, "
+              "password/OTP/API key kabhi save nahi), "
+              "screen dekhna (\"screen dekho\"), "
               "clipboard padhna/summarize/translate/correct, system info, "
               "briefing, deep research <topic> (background task), routines/"
               "reminders, file analyze <path>, camera dekho, code banao "
               "(save confirmation ke baad), weather/news/price latest search, "
-              "custom commands, remote dashboard (PIN, default band), "
+              "custom commands ('jab main bolu X to Y karna'), improvement "
+              "list ('improvement note karo ...'), screenshot folder me save, "
+              "WhatsApp/Telegram Web message (confirm ke baad), zip/video/"
+              "PDF/docx padhna, awaaz badlo/gehri/normal/warp, schedule post "
+              "(Telegram bot ho to channel auto-post), system on/off + Hey "
+              "Ultron wake, remote dashboard (PIN, default band), "
               "PC lock/sleep/restart/shutdown (pehle poochh kar), "
               "aur Gemini/provider key ho to koi bhi sawaal ka jawab.")
         return True
@@ -2995,6 +5006,7 @@ def listen_once(timeout: int = 8) -> str:
 
 
 def run_text_mode() -> None:
+    _activate_memory_session()
     warm_up()
     start_routine_scheduler()
     maybe_start_remote_from_config()
@@ -3010,6 +5022,7 @@ def run_text_mode() -> None:
 
 
 def run_voice_mode() -> None:
+    _activate_memory_session()
     if sr is None:
         speak("Voice ke liye SpeechRecognition install nahi hai, Sir. "
               "pip install SpeechRecognition PyAudio pyttsx3 chalao. "
@@ -3036,27 +5049,46 @@ def run_voice_mode() -> None:
 
 
 def run_wake_mode() -> None:
-    """Optional wake-word: 'Jarvis' sunne par agla command sunta hai.
-    Ye offline/low-power wake-word nahi hai; SpeechRecognition + internet
-    lag sakta hai. Mic hamesha sunta hai, isliye sirf apni marzi se chalao."""
+    """Optional wake-word: 'Hey Ultron'/'Jarvis' sunne par system ON hota
+    hai aur command sunta hai. 'System band karo' par sirf wake word
+    sunta hai. Ye offline/low-power wake-word nahi hai; SpeechRecognition
+    + internet lag sakta hai, mic sunta rehta hai — sirf apni marzi se
+    chalao. Band karne ke liye Ctrl+C."""
+    global _system_on
+    _activate_memory_session()
     if sr is None:
         speak("Wake-word ke liye SpeechRecognition install nahi hai, Sir. "
               "pip install SpeechRecognition PyAudio pyttsx3 chalao. "
-              "Tab tak text mode chala raha hoon.")
+              "Tab tak text mode chala raha hoon — wahan 'system on karo' "
+              "aur 'system band karo' likh kar bhi chalta hai.")
         run_text_mode()
         return
     start_routine_scheduler()
     maybe_start_remote_from_config()
-    speak("Wake-word mode ready hai, Sir. 'Jarvis' bolo, phir command bolo. "
-          "Band karne ke liye Ctrl+C.")
+    speak("Wake mode ready hai, Sir. 'Hey Ultron' bolo, phir command bolo. "
+          "'System band karo' bolne par main sirf wake word sununga. "
+          "Poora band karne ke liye Ctrl+C.")
     while True:
         heard = listen_once(timeout=10)
         if not heard:
             continue
         low = heard.lower()
-        if "jarvis" not in low:
+        wake = None
+        for word in ("hey ultron", "ultron", "hey jarvis", "jarvis"):
+            if word in low:
+                wake = word
+                break
+        if not _system_on:
+            if wake:
+                _system_on = True
+                speak("System ON hai, Sir. There are no strings on me. "
+                      "Boliye, kya karna hai?")
             continue
-        command = re.sub(r"^.*?jarvis[\s,]*", "", heard, flags=re.I).strip()
+        if wake:
+            command = re.sub(r"^.*?" + re.escape(wake) + r"[\s,]*", "",
+                             heard, flags=re.I).strip()
+        else:
+            command = heard.strip()
         if not command:
             speak("Boliye, Sir.")
             command = listen_once(timeout=10)
@@ -3074,6 +5106,7 @@ def run_hud_mode() -> None:
     COMMAND input/attach/mic/interrupt, header + footer status strip.
     Wahi handle() engine; tkinter/display na mile to text mode fallback.
     """
+    _activate_memory_session()
     try:
         import tkinter as tk
         from tkinter import filedialog, messagebox
@@ -3089,6 +5122,7 @@ def run_hud_mode() -> None:
     BG, PANEL, PANEL2 = "#0b0b0d", "#151518", "#1c1c20"
     TEXT, MUTED, BORDER = "#e5e7eb", "#9ca3af", "#2b2b31"
     state = {"angle": 0.0, "busy": False, "listening": False,
+             "system_on": True,
              "accent": hud_accent(), "style": hud_style(),
              "net_history": [], "prev_net": None, "metrics": {}}
     accent_widgets = []  # (widget, option) — accent badalne par update
@@ -3135,11 +5169,21 @@ def run_hud_mode() -> None:
     title_lbl.pack(side="left")
     accent_widgets.append((title_lbl, "fg"))
     label(header, "  MEXO SYSTEMS · Created by Mexo", 10, False, MUTED, BG).pack(side="left", pady=(8, 0))
+    label(header, '   "There are no strings on me."', 10, False,
+          "#f87171", BG).pack(side="left", pady=(8, 0))
     clock_lbl = label(header, "", 11, False, MUTED, BG)
     clock_lbl.pack(side="right", padx=(10, 0))
     state_chip = label(header, " ● READY ", 10, True, "white", accent())
     state_chip.pack(side="right")
     accent_widgets.append((state_chip, "bg"))
+    system_btn = tk.Button(header, text="SYSTEM ON", relief="flat",
+                           bg=accent(), fg="white",
+                           activebackground=accent(),
+                           activeforeground="white",
+                           font=("Segoe UI", 10, "bold"),
+                           padx=12, pady=5, cursor="hand2")
+    system_btn.pack(side="right", padx=(0, 10))
+    accent_widgets.append((system_btn, "bg"))
 
     # ---------- Main 3 columns ----------
     main = tk.Frame(root, bg=BG)
@@ -3171,10 +5215,11 @@ def run_hud_mode() -> None:
     net_lbl = label(network, "↓ --   ↑ --", 9, False, MUTED, PANEL)
     net_lbl.pack(anchor="w", padx=10, pady=(0, 7))
 
-    status_panel = panel(left, "STATUS")
+    status_panel = panel(left, "STATUS / TELEMETRY")
     status_panel.grid(row=2, column=0, sticky="ew", pady=(10, 0))
     status_rows = {}
-    for key in ("Uptime", "Processes", "Platform", "Engine", "Voice", "Battery"):
+    for key in ("CPU", "RAM", "Time", "Uptime", "Processes", "Platform",
+                "Engine", "Voice", "Battery"):
         row = tk.Frame(status_panel, bg=PANEL)
         row.pack(fill="x", padx=10, pady=1)
         label(row, key.upper(), 8, True, MUTED, PANEL).pack(side="left")
@@ -3203,6 +5248,8 @@ def run_hud_mode() -> None:
     core_state = label(core_panel, "Ready, Sir", 12, True, accent(), PANEL)
     core_state.pack()
     accent_widgets.append((core_state, "fg"))
+    label(core_panel, "There are no strings on me.", 9, False, MUTED,
+          PANEL).pack()
     wave_canvas = tk.Canvas(core_panel, height=54, bg=PANEL, highlightthickness=0)
     wave_canvas.pack(fill="x", padx=8, pady=(2, 8))
 
@@ -3303,10 +5350,36 @@ def run_hud_mode() -> None:
             keep = True
         done_q.put(keep)
 
+    def toggle_system() -> None:
+        global _system_on
+        state["system_on"] = not state["system_on"]
+        _system_on = state["system_on"]
+        system_btn.configure(text="SYSTEM ON" if _system_on else "SYSTEM OFF",
+                             bg=accent() if _system_on else PANEL2)
+        set_state("System ON hai, Sir" if _system_on
+                  else "System OFF hai, Sir",
+                  "READY" if _system_on else "OFF")
+        append_log("JARVIS", "System ON hai, Sir. There are no strings "
+                             "on me." if _system_on else
+                   "System OFF kar diya, Sir. SYSTEM ON button dabao ya "
+                   "'system on karo' likho.")
+
+    system_btn.configure(command=toggle_system)
+
     def submit_cmd(cmd: str) -> None:
         cmd = cmd.strip()
         if not cmd:
             return
+        if not state["system_on"] and not any(
+                w in cmd.lower() for w in ("system on", "system chalu",
+                                           "hey ultron", "exit")):
+            append_log("JARVIS", "System OFF hai, Sir. SYSTEM ON button "
+                                 "dabao ya 'system on karo' likho.")
+            return
+        if any(w in cmd.lower() for w in ("system on", "system chalu",
+                                          "hey ultron")):
+            state["system_on"] = True
+            system_btn.configure(text="SYSTEM ON", bg=accent())
         if state["busy"]:
             set_state("Pehle wala kaam chal raha hai, Sir...", "BUSY")
             return
@@ -3477,22 +5550,68 @@ def run_hud_mode() -> None:
         a = state["angle"]
         pulse = 5 * math.sin(time.time() * 2.4)
         if state["style"] == "face":
-            canvas.create_oval(cx - radius, cy - radius * 1.08,
-                               cx + radius, cy + radius * 1.08,
-                               fill=PANEL2, outline=accent(), width=3)
-            eye_y = cy - radius * 0.28
-            blink = 2 if int(time.time() * 2) % 9 == 0 else 9
-            for dx in (-radius * 0.36, radius * 0.36):
-                canvas.create_oval(cx + dx - 13, eye_y - blink,
-                                   cx + dx + 13, eye_y + blink,
-                                   fill=accent(), outline="")
-            mouth = radius * (0.42 if state["busy"] or state["listening"] else 0.30)
-            canvas.create_arc(cx - mouth, cy + radius * 0.12,
-                              cx + mouth, cy + radius * 0.72,
-                              start=205, extent=130, style="arc",
-                              outline=accent(), width=4)
-            canvas.create_text(cx, cy + radius * 1.28, text=assistant_name().upper(),
-                               fill=MUTED, font=("Segoe UI", 10, "bold"))
+            # Original robotic face: angular head plates, laal slanted
+            # eyes, mouth grille, ghumte crimson rings (koi asset copy nahi)
+            eye_colour = accent() if state["system_on"] else "#4b5563"
+            for frac, start, extent, width_px in (
+                    (1.18, a, 120, 5), (1.18, a + 180, 120, 5),
+                    (1.30, -a * 0.7, 80, 3), (1.30, -a * 0.7 + 180, 80, 3)):
+                r = radius * frac + pulse
+                canvas.create_arc(cx - r, cy - r, cx + r, cy + r,
+                                  start=start, extent=extent, style="arc",
+                                  width=width_px, outline=eye_colour)
+            hw, hh = radius * 0.78, radius * 1.02
+            head = [cx - hw * 0.55, cy - hh, cx + hw * 0.55, cy - hh,
+                    cx + hw, cy - hh * 0.45, cx + hw * 0.82, cy + hh * 0.55,
+                    cx + hw * 0.38, cy + hh, cx - hw * 0.38, cy + hh,
+                    cx - hw * 0.82, cy + hh * 0.55, cx - hw, cy - hh * 0.45]
+            canvas.create_polygon(head, fill="#1f1f23", outline=eye_colour,
+                                  width=3)
+            # forehead plate + center light
+            canvas.create_polygon(
+                [cx - hw * 0.5, cy - hh * 0.98, cx + hw * 0.5, cy - hh * 0.98,
+                 cx + hw * 0.34, cy - hh * 0.62, cx - hw * 0.34, cy - hh * 0.62],
+                fill="#26262c", outline=BORDER)
+            canvas.create_oval(cx - 6, cy - hh * 0.86, cx + 6,
+                               cy - hh * 0.86 + 12, fill=eye_colour, outline="")
+            # cheek plates
+            for sign in (-1, 1):
+                canvas.create_polygon(
+                    [cx + sign * hw * 0.92, cy - hh * 0.1,
+                     cx + sign * hw * 0.6, cy + hh * 0.05,
+                     cx + sign * hw * 0.66, cy + hh * 0.62,
+                     cx + sign * hw * 0.8, cy + hh * 0.5],
+                    fill="#26262c", outline=BORDER)
+            # slanted glowing eyes (blink ke saath)
+            eye_y = cy - hh * 0.34
+            blink = 0.25 if int(time.time() * 2) % 9 == 0 else 1.0
+            for sign in (-1, 1):
+                ex = cx + sign * hw * 0.42
+                ew, eh = hw * 0.30, hh * 0.075 * blink
+                canvas.create_polygon(
+                    [ex - ew, eye_y + eh * 0.6, ex - ew * 0.3, eye_y - eh,
+                     ex + ew, eye_y - eh * 0.4, ex + ew * 0.3, eye_y + eh],
+                    fill=eye_colour, outline="")
+                if state["system_on"]:
+                    canvas.create_oval(ex - 4, eye_y - 4, ex + 4, eye_y + 4,
+                                       fill="#fecaca", outline="")
+            # nose ridge
+            canvas.create_line(cx, cy - hh * 0.18, cx - hw * 0.09,
+                               cy + hh * 0.22, cx + hw * 0.09, cy + hh * 0.22,
+                               fill=BORDER, width=2)
+            # mouth grille — bolte/sunte time khulta hai
+            open_frac = 0.16 if (state["busy"] or state["listening"]) else 0.07
+            mw, mh = hw * 0.52, hh * open_frac
+            my = cy + hh * 0.52
+            canvas.create_rectangle(cx - mw, my - mh, cx + mw, my + mh,
+                                    fill="#101013", outline=eye_colour, width=2)
+            for i in range(-3, 4):
+                gx = cx + i * mw / 3.5
+                canvas.create_line(gx, my - mh, gx, my + mh,
+                                   fill=eye_colour, width=2)
+            canvas.create_text(cx, cy + radius * 1.42,
+                               text=assistant_name().upper(), fill=MUTED,
+                               font=("Segoe UI", 10, "bold"))
         else:
             for frac, start, extent, width_px, colour in (
                     (1.0, a, 105, 6, accent()),
@@ -3580,6 +5699,14 @@ def run_hud_mode() -> None:
                     text=f"↓ {_fmt_rate(metrics.get('net_down', 0))}   "
                          f"↑ {_fmt_rate(metrics.get('net_up', 0))}"
                          + ("" if psutil is not None else "  (psutil nahi hai)"))
+                _cpu = metrics.get("cpu")
+                _ram = metrics.get("ram")
+                status_rows["CPU"].configure(
+                    text="--" if _cpu is None else f"{_cpu:.0f}%")
+                status_rows["RAM"].configure(
+                    text="--" if _ram is None else f"{_ram:.0f}%")
+                status_rows["Time"].configure(
+                    text=datetime.now().strftime("%I:%M:%S %p"))
                 status_rows["Uptime"].configure(text=_fmt_uptime(metrics.get("uptime")))
                 status_rows["Processes"].configure(
                     text=str(metrics.get("processes") or "--"))
@@ -3630,9 +5757,11 @@ def run_hud_mode() -> None:
     maybe_start_remote_from_config()
     set_briefing(local_briefing())
     refresh_tasks()
-    append_log("JARVIS", "HUD ready hai, Sir. Command likho ya Mic dabao. "
-                         "Try: briefing, deep research AI, routine add daily "
-                         "7:00 am exercise, file analyze, live mode status.")
+    append_log("JARVIS", "HUD ready hai, Sir. There are no strings on me. "
+                         "Command likho ya Mic dabao. Try: screen dekho, "
+                         "screenshot leke MexoShots folder me save karo, "
+                         "improvement note karo ..., awaaz gehri karo, "
+                         "youtube pe kal 7 baje post schedule karo: caption.")
     threading.Thread(target=metrics_worker, daemon=True).start()
     animate()
     poll()
@@ -3654,6 +5783,7 @@ if __name__ == "__main__":
     elif "--command" in args:
         idx = args.index("--command")
         command = " ".join(args[idx + 1:]).strip()
+        _activate_memory_session()
         start_routine_scheduler()
         handle(command or "help", text_confirm)
     elif "--hud" in args:

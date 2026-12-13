@@ -22,7 +22,7 @@ public class HudRingView extends View {
     private long lastFrame = 0L;
     private float audioLevel = 0f;
     private float smoothLevel = 0f;
-    private boolean faceMode = false;
+    private boolean faceMode = true;
     private int accent = Color.parseColor("#FF2638");
     private final float[] bars = new float[36];
 
@@ -34,6 +34,7 @@ public class HudRingView extends View {
     private static final int EMBER = Color.parseColor("#FF6A3D");
     private static final int STEEL = Color.parseColor("#5D616B");
     private static final int WHITE = Color.parseColor("#F2F2F4");
+    private static final int MUTED_TELEMETRY = Color.parseColor("#7B7F88");
 
     public HudRingView(Context ctx) {
         super(ctx);
@@ -93,8 +94,11 @@ public class HudRingView extends View {
                 * (float) Math.sin(now / 1000.0 * pulseHz * 2 * Math.PI);
         int main = stateColor();
         drawBackdrop(canvas, w, h);
-        if (faceMode) drawFace(canvas, cx, cy, base * 0.78f * pulse, main, now);
-        else drawReactor(canvas, cx, cy, base, pulse, main);
+        drawTelemetry(canvas, w, h, main, now);
+        if (faceMode) {
+            drawReactor(canvas, cx, cy, base * 1.02f, pulse, main);
+            drawFace(canvas, cx, cy, base * 0.72f * pulse, main, now);
+        } else drawReactor(canvas, cx, cy, base, pulse, main);
         drawStateLine(canvas, w, h, main, now);
         drawWaveform(canvas, w, h, main, now);
         postInvalidateOnAnimation();
@@ -227,9 +231,35 @@ public class HudRingView extends View {
         head.lineTo(cx - r * 0.78f, cy - r * 0.18f);
         head.close();
         paint.setStyle(Paint.Style.FILL);
-        paint.setColor(PANEL);
+        paint.setColor(Color.parseColor("#23262C"));
         paint.setAlpha(255);
         canvas.drawPath(head, paint);
+        // Silver cheek/forehead panels (apna original robotic face)
+        paint.setColor(Color.parseColor("#8A8F99"));
+        paint.setAlpha(120);
+        Path brow = new Path();
+        brow.moveTo(cx - r * 0.58f, cy - r * 0.68f);
+        brow.lineTo(cx + r * 0.58f, cy - r * 0.68f);
+        brow.lineTo(cx + r * 0.46f, cy - r * 0.40f);
+        brow.lineTo(cx - r * 0.46f, cy - r * 0.40f);
+        brow.close();
+        canvas.drawPath(brow, paint);
+        paint.setAlpha(80);
+        Path cheekL = new Path();
+        cheekL.moveTo(cx - r * 0.72f, cy - r * 0.10f);
+        cheekL.lineTo(cx - r * 0.34f, cy + r * 0.06f);
+        cheekL.lineTo(cx - r * 0.40f, cy + r * 0.52f);
+        cheekL.lineTo(cx - r * 0.58f, cy + r * 0.44f);
+        cheekL.close();
+        canvas.drawPath(cheekL, paint);
+        Path cheekR = new Path();
+        cheekR.moveTo(cx + r * 0.72f, cy - r * 0.10f);
+        cheekR.lineTo(cx + r * 0.34f, cy + r * 0.06f);
+        cheekR.lineTo(cx + r * 0.40f, cy + r * 0.52f);
+        cheekR.lineTo(cx + r * 0.58f, cy + r * 0.44f);
+        cheekR.close();
+        canvas.drawPath(cheekR, paint);
+        paint.setAlpha(255);
         paint.setStyle(Paint.Style.STROKE);
         paint.setColor(main);
         paint.setStrokeWidth(Math.max(2f, r * 0.035f));
@@ -245,7 +275,10 @@ public class HudRingView extends View {
         boolean blink = (now % 4200) > 4050;
         float eyeH = blink ? r * 0.018f : r * (0.075f + smoothLevel * 0.035f);
         paint.setStyle(Paint.Style.FILL);
-        paint.setColor(main);
+        paint.setColor(Color.parseColor("#FF2638"));
+        paint.setAlpha(70);
+        canvas.drawCircle(cx - r * 0.34f, cy - r * 0.12f, r * 0.20f, paint);
+        canvas.drawCircle(cx + r * 0.34f, cy - r * 0.12f, r * 0.20f, paint);
         paint.setAlpha(255);
         drawEye(canvas, cx - r * 0.34f, cy - r * 0.12f, r * 0.24f, eyeH, -1);
         drawEye(canvas, cx + r * 0.34f, cy - r * 0.12f, r * 0.24f, eyeH, 1);
@@ -279,6 +312,37 @@ public class HudRingView extends View {
         eye.lineTo(cx + w * 0.18f, cy + h);
         eye.close();
         canvas.drawPath(eye, paint);
+    }
+
+    private void drawTelemetry(Canvas canvas, float w, float h, int main, long now) {
+        paint.setStyle(Paint.Style.FILL);
+        paint.setTextAlign(Paint.Align.LEFT);
+        paint.setTextSize(Math.max(9f, w * 0.026f));
+        String[] left = {"SYS", "MEM", "NET", "MIC"};
+        String[] right = {"CORE", "VOICE", "MODE", "LINK"};
+        for (int i = 0; i < 4; i++) {
+            float y = h * (0.16f + i * 0.13f);
+            float level = 0.35f + 0.45f * (float) Math.abs(
+                    Math.sin(now / 1000.0 * (0.7 + i * 0.23) + i));
+            if (state == State.LISTENING || state == State.SPEAKING) {
+                level = Math.max(level, smoothLevel);
+            }
+            paint.setColor(MUTED_TELEMETRY);
+            paint.setAlpha(200);
+            canvas.drawText(left[i], w * 0.035f, y, paint);
+            paint.setColor(main);
+            paint.setAlpha(220);
+            canvas.drawRect(w * 0.035f, y + 4, w * 0.035f + w * 0.11f * level,
+                    y + 7, paint);
+            paint.setColor(MUTED_TELEMETRY);
+            paint.setAlpha(200);
+            canvas.drawText(right[i], w * 0.875f, y, paint);
+            paint.setColor(main);
+            paint.setAlpha(220);
+            canvas.drawRect(w * 0.875f, y + 4,
+                    w * 0.875f + w * 0.09f * (1f - level * 0.6f), y + 7, paint);
+        }
+        paint.setAlpha(255);
     }
 
     private void drawStateLine(Canvas canvas, float w, float h, int main, long now) {

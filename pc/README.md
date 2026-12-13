@@ -72,16 +72,71 @@ poora chalta hai, sirf bolna/sunna nahi hoga.
 
 ## Naye v2 features
 
-### Memory (yaad rakhna)
+### Memory (yaad rakhna) — permanent, sab baatein
 
-- `yaad rakho <baat>` — jaise `yaad rakho mera exam Monday ko hai`
-- `kya yaad hai` — saari yaad rakhi baatein list me
-- `yaad bhool jao <baat>` — usse milti baat mita dega
-- `saari yaad mita do` — pehle confirmation poochhega, phir sab mitayega
+JARVIS sab baatein yaad rakhta hai, PC band/restart ke baad bhi:
 
-Yaadein isi folder ki **`memory.json`** file me sirf tumhare PC par rehti
-hain. Gemini se sawaal poochhne par ye context me jati hain, taaki jawab
-tumhare hisaab se mile. `memory.json` kisi ko mat bhejo.
+- **Har baat-cheet** isi folder ki **`memory.json`** me save hoti hai
+  (aakhri 400 baat-cheet). Seekhi baatein bhi wahin rehti hain.
+- **Khud seekhta hai:** baat-cheet me `mera naam ... hai`,
+  `mera college ... hai`, `mujhe ... pasand hai`,
+  `main roz subah 7 baje uthta hoon` jaisi baat bolo to khud note kar
+  lega aur "Note kar liya, Sir" bolega. Naam/college badlo to purana
+  jawab badal jayega.
+- **Password/OTP/API key kabhi save nahi hota** — aisi baat bolo to
+  JARVIS saaf mana karega, aur woh baat online (Gemini) bhi nahi jayegi.
+- Routine (`routines.json`), scheduled post (`scheduled_posts.json`),
+  improvement (`improvements.json`) aur teachable shortcut
+  (`custom_commands.json`) bhi permanent save rehte hain, aur recall/
+  export me sab ek saath aate hain.
+
+| Bolo / likho | Kya hoga |
+|---|---|
+| `yaad rakho <baat>` | Baat permanent yaad (jaise `yaad rakho mera exam Monday ko hai`) |
+| `kya yaad hai` | Saari yaad rakhi baatein + baat-cheet/routine/shortcut count |
+| `recall karo <cheez>` | Us cheez se milti yaad dhundh kar batayega (offline) |
+| `meri pasand kya hai` / `mera college kaunsa hai` / `mera naam kya hai` | Yaad se seedha jawab (offline, bina API) |
+| `kal kya baat hui thi` / `aaj kya baat hui thi` | Us din ki save baat-cheet |
+| `yaad bhool jao <baat>` | Woh baat yaad + baat-cheet history dono se mit jayegi |
+| `saari yaad mita do` | Pehle confirmation, phir saari yaad + history saaf (routine/shortcut alag hain, woh nahi mitege) |
+| `memory off karo` / `memory on karo` | OFF me nayi baat save nahi hogi aur purani yaad Gemini ko nahi jayegi; purani yaad file me barkarar rahegi. Config me `"memory_enabled": true/false` bhi hai |
+| `memory status batao` | Memory ON/OFF, kitni baatein, file kahan hai |
+| `memory export karo` | Isi folder me `memory-export-<date-time>.json` file banegi (chaaho to path bhi bolo: `memory export karo D:\\meri-memory.json`) |
+| `memory import karo <path>` | Dusre device ki export file merge hogi — duplicate nahi banega, secret wali entry skip hogi, purani yaad mitegi nahi |
+
+Gemini se sawaal poochhne par yaadein context me jati hain (memory ON ho
+tab), taaki jawab tumhare hisaab se mile. `memory.json` aur export file
+me tumhari personal baatein hain — kisi aur ko mat bhejo.
+
+#### Phone-PC memory sync (file se)
+
+Cloud sync nahi hai; ek JSON file bhej kar dono device ki yaad ek jaisi
+kar sakte ho:
+
+**Phone se PC par:**
+
+1. Phone JARVIS me memory export karo — wahan export file
+   (`memory-export-....json`) banegi.
+2. Woh file PC par bhejo (USB cable, WhatsApp/Telegram me khud ko
+   document bhej kar, ya Bluetooth) aur JARVIS wale folder me rakho.
+3. PC JARVIS me bolo: `memory import karo memory-export-....json`
+   (file dusri jagah ho to poora path bolo, jaise
+   `memory import karo C:\Users\Tum\Downloads\memory-export.json`).
+4. JARVIS batayega kitni baatein/routine/shortcut merge hue, kitne
+   duplicate skip hue. Phir `mera college kaunsa hai` bol ke check kar lo.
+
+**PC se phone par (ulta):**
+
+1. PC JARVIS me bolo: `memory export karo` — isi folder me
+   `memory-export-<date-time>.json` banegi.
+2. Woh file phone par bhejo (USB/WhatsApp/Telegram document/Bluetooth).
+3. Phone JARVIS me memory import se woh file chuno — phone ki purani
+   yaad ke saath merge ho jayegi, duplicate nahi banega.
+
+Dhyaan do: import **merge** karta hai, overwrite nahi — dono device par
+alag-alag seekhi baatein dono jagah aa jayengi. Export file me password/
+OTP/API key kabhi nahi jata (woh save hi nahi hota), phir bhi file sirf
+apne device par rakho, kisi aur ko mat bhejo.
 
 ### Screen vision (screen dekhna)
 
@@ -124,8 +179,9 @@ Bina psutil ke bhi basic jaankari (Windows version, disk space, cores) milegi.
 | `youtube pe <gaana> search karo` | YouTube search |
 | `google pe <cheez> search karo` | Google search |
 | `time kya hai` / `aaj ka din kya hai` | Time / date |
-| `yaad rakho <baat>` | Baat memory.json me save |
-| `kya yaad hai` | Saari yaadein list me |
+| `yaad rakho <baat>` | Baat permanent memory.json me save |
+| `kya yaad hai` / `recall karo <cheez>` / `meri pasand kya hai` / `kal kya baat hui thi` | Yaad/baat-cheet se offline jawab |
+| `memory on/off karo` / `memory export karo` / `memory import karo <path>` | Memory band/chalu, phone-PC sync file |
 | `yaad bhool jao <baat>` | Woh yaad mita do |
 | `saari yaad mita do` | Confirmation ke baad saari yaad saaf |
 | `screen dekho` / `screen par kya hai` | Screenshot Gemini ko, jawab Hinglish me (Pillow + key chahiye) |
@@ -266,3 +322,53 @@ ke saath hi hongi. Dashboard ko internet par port-forward mat karo.
   download kiya hua plugin code execute nahi hota.
 - Screen/camera vision me photo Gemini ko jati hai — password/OTP/bank
   screen par ye commands mat chalao.
+
+## v6 PC — Ultron HUD + naye commands
+
+HUD chalao: `python jarvis_pc.py --hud` — crimson/laal theme, beech me
+original robotic face drawing (angular head plates, laal slanted eyes,
+mouth grille, ghumte laal rings — koi film asset copy nahi), side me
+SYSTEMS gauges + NETWORK + STATUS/TELEMETRY (CPU/RAM/time) panels,
+"There are no strings on me" tagline, aur header me **SYSTEM ON/OFF
+button**. OFF karne par commands ruk jate hain; ON button ya
+`system on karo` likhne se wapas chalu. Reactor style bhi hai
+(`hud style reactor karo` / Reactor/Face button).
+
+| Bolo / likho | Kya hoga |
+|---|---|
+| `screen dekho` / `screen me kya kami hai` | Screenshot Gemini ko; kya khula hai + kami/dikkat + sudhaar (Pillow + key chahiye) |
+| `screenshot leke MexoShots folder me save karo` | Folder bana ke PNG save, poora path batayega (Pillow chahiye; folder Pictures ke andar banta hai, `downloads me save karo` bhi chalega) |
+| `whatsapp pe Rahul ko message bhejo: kal aa raha hoon` | Pehle confirm (naam + message dikha ke), phir WhatsApp Web khulega. `pip install pyautogui` ho to dusre confirm ke baad paste+Enter; na ho to draft clipboard me — sahi chat me paste karke Send tum dabao. Telegram/Instagram bhi aise hi |
+| `zip padho C:\path\file.zip` / `file analyze <path>` | Zip ke andar ki list + text files padhega (bina API); summary ke liye key ho to Gemini. Video: size + ffprobe ho to duration/resolution, ffmpeg+key ho to frame dekh kar batayega. PDF ke liye `pip install pypdf`; docx/xlsx/pptx bina library padhta hai |
+| `improvement note karo awaaz aur gehri karni hai` | Isi folder ki **IMPROVEMENTS.md** (+ improvements.json) me save |
+| `improvement list batao` / `improvement delete 1` | List + file ka path / ek item hatao |
+| `jab main bolu study mode to youtube pe lofi search karo` | Naya teachable command ban jayega; phir sirf `study mode` bolo |
+| `awaaz badlo` / `awaaz gehri karo` / `awaaz normal karo` / `warp 80` | Voice preset + warp config me save aur turant apply (jawab nayi awaaz me) |
+| `system band karo` / `system on karo` | JARVIS OFF/ON. `--wake` mode me OFF ke baad sirf **"Hey Ultron"** sunne par ON hoga |
+| `youtube pe kal subah 7 baje post schedule karo: caption` | Schedule save (`scheduled_posts.json`). Time par notification + page khulega + caption clipboard me; final upload/post tap tumhara (bina account API/OAuth auto-upload nahi hota) |
+| `telegram pe kal 7 baje post schedule karo: caption` | config me Telegram bot ho to time par channel par **asal me post**; na ho to Telegram Web + clipboard draft |
+| `schedule list` / `schedule cancel 1` / `post kaise hoga` | List / cancel / step-by-step samjhaya hua tareeka |
+
+### Schedule post — Telegram bot setup (asal auto-post ke liye)
+
+1. Telegram me **@BotFather** se bot banao, token lo.
+2. Bot ko apne channel ka **admin** banao (post permission ke saath).
+3. `config.json` me dalo: `"telegram_bot": {"bot_token": "TUMHARA_TOKEN", "channel_id": "@tumhara_channel"}` — ya token `TELEGRAM_BOT_TOKEN` environment variable me rakho. **Token kisi ko mat bhejo, GitHub par mat dalo.**
+4. Time par post tabhi hoga jab PC aur JARVIS (text/HUD/voice/wake koi bhi mode) chalu ho.
+
+### Call feature — saaf limit
+
+**Call feature PC par nahi hota.** JARVIS PC se phone call nahi laga
+sakta, aur WhatsApp/Telegram call bhi auto nahi lagti — zyada se zyada
+WhatsApp Web/Telegram Web khul sakta hai, call ka button tumhe khud
+dabana hoga. Message bhejna upar wale confirm wale tareeke se hota hai,
+call nahi.
+
+### Wake-word ki limit
+
+`python jarvis_pc.py --wake` me "Hey Ultron" sunne par system ON hota
+hai. Ye offline/low-power wake-word nahi hai — SpeechRecognition +
+PyAudio chahiye (`pip install SpeechRecognition PyAudio pyttsx3`) aur
+internet lag sakta hai; mic sunta rehta hai, isliye sirf apni marzi se
+chalao. Ye libraries na hon to JARVIS saaf bata kar text mode me aa
+jayega, jahan `system on karo` / `system band karo` likh kar chalta hai.

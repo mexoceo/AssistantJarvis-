@@ -3,6 +3,59 @@
 Mexo ka personal JARVIS assistant — **phone ke liye bhi, PC ke liye bhi.**
 Hinglish samajhta hai, gehri **male** awaaz me bolta hai, sab kuch free hai.
 
+## v6.0 — ULTRON look, screen dekho, auto-send, system ON, schedule (phone + PC)
+
+Ultron-jaisa look: beech me robotic face (apna Canvas-drawn), laal/crimson
+rings, side telemetry, "There are no strings on me."
+Feature ideas AbuZar-Ansarii/Ultron ke feature list se inspired hain;
+code aur face image poori apni original hai, copy nahi. Credit unko.
+
+Phone naye commands:
+- `screen dekho kya kami hai` — permission ke baad screen dekh ke batayega [ONLINE]
+- `screenshot lo` / `screenshot leke Download/Ultron folder me save karo` [OFFLINE]
+- `WhatsApp kholo Rahul ko hii bhejo` — Accessibility ON ho to type karke
+  SEND bhi karega; OFF ho to draft + saaf setting batayega. Galat bande ko
+  nahi bhejega, naam confirm hoga.
+- File attach: zip ke andar list+text, video frame+info, PDF pehla page,
+  docx text, photo vision — sab padhta hai.
+- `naya command banao jab main bolu X to Y karo` seekhta hai; bada feature
+  maango to improvement list me likhta hai, jhootha vaada nahi.
+- Call aaye to: "Mexo Sir, <naam> ka call aa raha hai, utha lu?" —
+  `haan uthao` par uthayega, `kaato` par koshish karega (Android limit
+  ho to saaf bolega).
+- **SYSTEM ON button** / `system on karo`: hamesha sunega, `Hey Ultron`
+  par jaagega, `system band karo` voice se off. Battery zyada lagegi.
+  Vivo background kill kare to battery Unrestricted + Auto-start ON karo
+  (Settings me button hai).
+- `improvement note karo ...`, `improvement list batao`, share bhi hota hai.
+- `awaaz aur gehri karo`, `normal awaaz`, `awaaz badlo` voice se.
+- Schedule post: `kal 7 baje Instagram post schedule karo caption ...`,
+  `schedule list batao`, `schedule cancel karo`, `post kaise hoga`.
+  Time par caption copy + app khulega, Post tap tumhara. Telegram bot token
+  + channel Settings me ho to channel post khud jayega.
+- Memory pakki: sab baatein permanent local, khud seekhta hai (naam,
+  college, pasand), password/OTP/API key kabhi save nahi.
+  `kya yaad hai`, `mera college kaunsa hai`, `meri pasand kya hai`,
+  `kal kya baat hui thi`, `memory export karo` (Download/Ultron me JSON),
+  `memory import karo` (file chuno, merge hoga). Settings me memory
+  ON/OFF aur saari yaad mitane ka confirm wala tareeka.
+
+PC naye commands: `--hud` Ultron window (robotic face, laal rings, side
+panels, SYSTEM ON/OFF button), screen dekho, screenshot named folder me,
+WhatsApp/Telegram Web draft/confirm-send, zip/video/pdf/docx read,
+improvement list file, Hey Ultron wake, voice change, schedule post +
+Telegram bot channel post, memory export/import.
+**Call wala feature PC par nahi hota** — call sirf phone par aata hai.
+
+Phone-PC memory sync (file wala tareeka):
+1. Phone par bolo `memory export karo` -> Download/Ultron/mexo-jarvis-memory.json
+2. File PC par le jao (USB/WhatsApp/Drive), PC par `memory import karo <path>`
+3. Ulta bhi waisa hi: PC export file phone par `memory import karo` se chuno.
+Merge hota hai, duplicate nahi banta, purani yaad nahi mitti.
+
+Demo video: `Ultron-Demo.mp4` (demo hai, asal phone recording nahi —
+video me saaf likha hai). Test report: `TEST_REPORT.md`.
+
 ## v5.0 — Workspace modes, Cerebro memory, timer/media/file/network (phone + PC)
 
 Feature ideas AbuZar-Ansarii/Ultron (MIT, README ke hisaab se) ke feature

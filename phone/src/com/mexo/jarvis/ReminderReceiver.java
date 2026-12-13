@@ -48,6 +48,9 @@ public class ReminderReceiver extends BroadcastReceiver {
         if (routineAction != null) {
             open.putExtra(EXTRA_ROUTINE_ACTION, routineAction);
         }
+        long scheduleId = intent != null
+                ? intent.getLongExtra("v6_schedule_id", -1) : -1;
+        if (scheduleId >= 0) open.putExtra("v6_schedule_id", scheduleId);
         open.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK
                 | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         PendingIntent contentIntent = PendingIntent.getActivity(ctx, 0, open,
@@ -55,7 +58,7 @@ public class ReminderReceiver extends BroadcastReceiver {
 
         Notification notification = new Notification.Builder(ctx, CHANNEL_ID)
                 .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
-                .setContentTitle(routineId >= 0 ? "JARVIS Routine" : "JARVIS Reminder")
+                .setContentTitle(routineId >= 0 ? "ULTRON Routine" : "ULTRON Reminder")
                 .setContentText(text)
                 .setStyle(new Notification.BigTextStyle().bigText(text))
                 .setContentIntent(contentIntent)

@@ -22,3 +22,10 @@ psutil>=5.9
 # Gemini Live realtime voice ("live voice chalu karo") ke liye:
 websockets>=12
 sounddevice>=0.4
+
+# WhatsApp/Telegram Web par confirm ke baad auto-type+Enter ke liye (v6):
+# Na ho to message draft clipboard me jayega, paste+Send tum dabao ge.
+# pyautogui>=0.9
+
+# PDF file padhne ke liye (v6 "file analyze x.pdf"):
+# pypdf>=4.0

@@ -1,14 +1,19 @@
 #!/usr/bin/env bash
-# JARVIS v5.0 saare tests. Repo root se chalao: bash tests/run_tests.sh
+# JARVIS v6.0 saare tests. Repo root se chalao: bash tests/run_tests.sh
 set -e
 cd "$(dirname "$0")/.."
 mkdir -p /tmp/jarvis-test-classes
-echo "== Java unit tests =="
+echo "== Java unit tests (v5 + v6) =="
 javac -encoding UTF-8 -d /tmp/jarvis-test-classes \
   phone/src/com/mexo/jarvis/OfflineRouter.java \
   phone/src/com/mexo/jarvis/V5Engine.java \
-  tests/TestV5.java
+  phone/src/com/mexo/jarvis/V6Engine.java \
+  phone/src/com/mexo/jarvis/CommandParser.java \
+  tests/TestV5.java tests/TestV6.java
 java -cp /tmp/jarvis-test-classes TestV5
+java -cp /tmp/jarvis-test-classes TestV6
 echo "== PC mock tests =="
 python3 tests/test_pc_v5.py
+python3 tests/test_pc_v6.py
+if [ -f tests/test_pc_memory.py ]; then python3 tests/test_pc_memory.py; fi
 echo "ALL TESTS PASS"

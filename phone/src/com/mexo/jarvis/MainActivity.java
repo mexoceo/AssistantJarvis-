@@ -33,6 +33,20 @@ import android.media.MediaRecorder;
 import android.media.audiofx.AcousticEchoCanceler;
 import android.media.audiofx.NoiseSuppressor;
 import android.media.MediaPlayer;
+import android.media.Image;
+import android.media.ImageReader;
+import android.media.MediaMetadataRetriever;
+import android.media.projection.MediaProjection;
+import android.media.projection.MediaProjectionManager;
+import android.hardware.display.DisplayManager;
+import android.hardware.display.VirtualDisplay;
+import android.graphics.PixelFormat;
+import android.graphics.pdf.PdfRenderer;
+import android.os.ParcelFileDescriptor;
+import android.telecom.TelecomManager;
+import android.util.DisplayMetrics;
+import java.io.OutputStream;
+import java.nio.ByteBuffer;
 import android.view.KeyEvent;
 import android.net.wifi.WifiInfo;
 import android.net.wifi.WifiManager;
@@ -105,6 +119,7 @@ public class MainActivity extends Activity {
     private static final int REQ_CAMERA = 2001;
     private static final int REQ_GALLERY = 2002;
     private static final int REQ_FILE = 2003;
+    private static final int REQ_PROJECTION = 2004;
 
     private TextView logView;
     private TextView statusView;
@@ -112,6 +127,10 @@ public class MainActivity extends Activity {
     private EditText input;
     private Button micButton;
     private Button liveButton;
+    private Button systemButton;
+    private V6Store v6Store;
+    private String pendingScreenAction = null; // look / screenshot
+    private String pendingScreenFolder = null;
     private HudRingView hudRing;
     private TextView clockView;
     private TextView dateView;
@@ -191,6 +210,7 @@ public class MainActivity extends Activity {
         store = new SecureStore(this);
         memory = new MemoryStore(this);
         center = new CommandCenterStore(this);
+        v6Store = new V6Store(this);
         ReminderReceiver.ensureChannel(this);
         buildUi();
         initTts();
@@ -208,6 +228,8 @@ public class MainActivity extends Activity {
             uiHandler.postDelayed(() -> showBriefing(false), 1200);
         }
         handleRoutineIntent(getIntent());
+        handleV6Intent(getIntent());
+        scheduleAllPosts();
     }
 
     // ---------------- UI ----------------
@@ -310,14 +332,14 @@ public class MainActivity extends Activity {
         titleBox.setLayoutParams(new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         TextView title = new TextView(this);
-        title.setText("JARVIS");
+        title.setText("ULTRON");
         title.setTextColor(Color.parseColor("#F2F2F4"));
         title.setTextSize(26);
         title.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
         title.setLetterSpacing(0.28f);
         titleBox.addView(title);
         TextView subtitle = new TextView(this);
-        subtitle.setText("v5.0 · PERSONAL AI SYSTEM · Created by Mexo");
+        subtitle.setText("v6.0 · JARVIS SYSTEM · Created by Mexo");
         subtitle.setTextColor(MUTED);
         subtitle.setTextSize(10);
         subtitle.setTypeface(Typeface.MONOSPACE);
@@ -381,7 +403,7 @@ public class MainActivity extends Activity {
 
         // Centre HUD: reactor / robotic face + waveform.
         hudRing = new HudRingView(this);
-        hudRing.setFaceMode(prefs().getBoolean("hud_face", false));
+        hudRing.setFaceMode(prefs().getBoolean("hud_face", true));
         hudRing.setAccentColor(accentColor());
         LinearLayout.LayoutParams hudLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(320));
@@ -395,6 +417,24 @@ public class MainActivity extends Activity {
                     Toast.LENGTH_SHORT).show();
         });
         root.addView(hudRing);
+
+        TextView tagline = new TextView(this);
+        tagline.setText("\u201CThere are no strings on me.\u201D");
+        tagline.setTextColor(MUTED);
+        tagline.setTextSize(12);
+        tagline.setTypeface(Typeface.MONOSPACE, Typeface.ITALIC);
+        tagline.setGravity(Gravity.CENTER);
+        tagline.setPadding(0, dp(4), 0, 0);
+        root.addView(tagline);
+
+        systemButton = hudButton(systemOn() ? "■ SYSTEM OFF KARO" : "● SYSTEM ON — HEY ULTRON", true);
+        LinearLayout.LayoutParams sysLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        sysLp.topMargin = dp(10);
+        systemButton.setLayoutParams(sysLp);
+        systemButton.setOnClickListener(v -> toggleSystem());
+        root.addView(systemButton);
 
         LinearLayout voiceRow = new LinearLayout(this);
         voiceRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -438,6 +478,10 @@ public class MainActivity extends Activity {
                 {"Message", "__message__"},
                 {"Email", "__email__"},
                 {"Clipboard", "clipboard summarize karo"},
+                {"Screenshot", "screenshot lo"},
+                {"Screen Dekho", "screen dekho kya kami hai"},
+                {"Improve", "improvement list batao"},
+                {"Schedule", "schedule list batao"},
         };
         for (String[] action : actions) {
             Button b = hudButton(action[0], false);
@@ -1053,8 +1097,58 @@ public class MainActivity extends Activity {
         });
         box.addView(micTest);
 
+        // v6.0: Accessibility auto-send + battery + Telegram bot post
+        TextView v6Label = new TextView(this);
+        v6Label.setText("\nULTRON v6 setup\n"
+                + "Accessibility ON: " + (UltronAccessibilityService.isRunning() ? "HAAN" : "NAHI")
+                + " — ON ho to WhatsApp/Telegram message khud type karke SEND bhi hoga.\n"
+                + "System ON mode battery zyada lega. Vivo background kill kare to "
+                + "battery Unrestricted + Auto-start ON karo.");
+        v6Label.setTextSize(13);
+        v6Label.setPadding(0, dp(10), 0, dp(4));
+        box.addView(v6Label);
+        Button accBtn = smallButton("Accessibility ON karo (auto-send)");
+        accBtn.setOnClickListener(v -> {
+            try {
+                startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+            } catch (Exception e) {
+                Toast.makeText(this, "Settings khud kholo: Accessibility > ULTRON",
+                        Toast.LENGTH_LONG).show();
+            }
+        });
+        box.addView(accBtn);
+        Button battBtn = smallButton("Battery Unrestricted karo (System ON ke liye)");
+        battBtn.setOnClickListener(v -> {
+            try {
+                Intent i = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
+                i.setData(Uri.parse("package:" + getPackageName()));
+                startActivity(i);
+            } catch (Exception e) {
+                try {
+                    startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
+                } catch (Exception ignored) { }
+            }
+        });
+        box.addView(battBtn);
+        TextView tgLabel = new TextView(this);
+        tgLabel.setText("\nTelegram channel auto-post (optional)\nBot token + channel "
+                + "(@channel ya -100... id) dalo, schedule time par post khud jayega. "
+                + "Token sirf is phone me encrypted rahega.");
+        tgLabel.setTextSize(13);
+        tgLabel.setPadding(0, dp(10), 0, dp(4));
+        box.addView(tgLabel);
+        EditText tgToken = new EditText(this);
+        tgToken.setHint("Telegram bot token (khaali = purana rahega)");
+        tgToken.setSingleLine(true);
+        box.addView(tgToken);
+        EditText tgChannel = new EditText(this);
+        tgChannel.setHint("Channel @username ya chat id");
+        tgChannel.setText(prefs().getString("tg_channel", ""));
+        tgChannel.setSingleLine(true);
+        box.addView(tgChannel);
+
         TextView aboutNote = new TextView(this);
-        aboutNote.setText("\nAbout\nJARVIS v4.3 — Created by Mexo.\n"
+        aboutNote.setText("\nAbout\nULTRON v6.0 (JARVIS system) — Created by Mexo.\n"
                 + "Mujhe Mexo ne banaya hai, Sir. Main Mexo ka personal JARVIS hu.");
         aboutNote.setTextSize(13);
         aboutNote.setPadding(0, dp(10), 0, dp(4));
@@ -1096,7 +1190,11 @@ public class MainActivity extends Activity {
                     String hKey = higgsKey.getText().toString().trim();
                     if (!hKey.isEmpty()) store.saveSecret("higgs", hKey);
                     prefs().edit().putString("iot_webhook",
-                            iotUrl.getText().toString().trim()).apply();
+                            iotUrl.getText().toString().trim())
+                            .putString("tg_channel",
+                                    tgChannel.getText().toString().trim()).apply();
+                    String tgTok = tgToken.getText().toString().trim();
+                    if (!tgTok.isEmpty()) store.saveSecret("tg_bot", tgTok);
                     applyRemoteSetting(remoteBox.isChecked(),
                             remotePin.getText().toString().trim());
                     updateClockAndSystems();
@@ -1133,6 +1231,14 @@ public class MainActivity extends Activity {
             need.add(Manifest.permission.READ_CONTACTS);
         if (checkSelfPermission(Manifest.permission.CALL_PHONE) != PackageManager.PERMISSION_GRANTED)
             need.add(Manifest.permission.CALL_PHONE);
+        if (checkSelfPermission(Manifest.permission.READ_PHONE_STATE) != PackageManager.PERMISSION_GRANTED)
+            need.add(Manifest.permission.READ_PHONE_STATE);
+        if (checkSelfPermission(Manifest.permission.ANSWER_PHONE_CALLS) != PackageManager.PERMISSION_GRANTED)
+            need.add(Manifest.permission.ANSWER_PHONE_CALLS);
+        if (Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED)
+            need.add(Manifest.permission.POST_NOTIFICATIONS);
         if (Build.VERSION.SDK_INT >= 33
                 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
                 != PackageManager.PERMISSION_GRANTED)
@@ -1950,6 +2056,11 @@ public class MainActivity extends Activity {
         if (s.startsWith(" jarvis ") && s.trim().length() > 6) {
             s = " " + s.trim().substring(6).trim() + " ";
         }
+        if (s.startsWith(" hey ultron ") && s.trim().length() > 10) {
+            s = " " + s.trim().substring(10).trim() + " ";
+        } else if (s.startsWith(" ultron ") && s.trim().length() > 6) {
+            s = " " + s.trim().substring(6).trim() + " ";
+        }
         // v4.1 offline-first router: pehle tay karo API lagegi ya nahi.
         routeTag = OfflineRouter.tag(OfflineRouter.classify(cmd));
         // Greeting turant, bina API, bolke bhi.
@@ -1986,6 +2097,9 @@ public class MainActivity extends Activity {
                     return;
                 }
             }
+
+            // v6.0 Ultron features (screen, send, system, schedule...)
+            if (handleV6Command(cmd, s)) return;
 
             // v5.0 naye features (modes, cerebro, timer, media, file...)
             if (handleV5Command(cmd, s)) return;
@@ -2558,6 +2672,16 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_PROJECTION) {
+            if (resultCode == RESULT_OK && data != null) {
+                captureScreen(resultCode, data);
+            } else {
+                reply("Screen dekhne ki permission nahi mili, Sir. "
+                        + "Bina permission main screen nahi dekh sakta. "
+                        + "Dobara bolo to phir maangunga.");
+            }
+            return;
+        }
         if (requestCode == REQ_FILE) {
             if (resultCode == RESULT_OK && data != null && data.getData() != null) {
                 try {
@@ -4474,6 +4598,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onNewIntent(Intent intent) {
+        handleV6Intent(intent);
         super.onNewIntent(intent);
         setIntent(intent);
         handleRoutineIntent(intent);
@@ -4495,8 +4620,8 @@ public class MainActivity extends Activity {
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.setType("*/*");
-        intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{
-                "text/*", "application/json", "application/pdf", "image/*"});
+        // v6: video/zip/pdf/docx sab chalega
+        intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"*/*"});
         try {
             startActivityForResult(intent, REQ_FILE);
         } catch (Exception e) {
@@ -4506,6 +4631,22 @@ public class MainActivity extends Activity {
 
     private void analyzeFile(Uri uri, String question) {
         String name = displayName(uri);
+        if ("__memory_import__".equals(question)) {
+            new Thread(() -> {
+                String content = readTextFromUri(uri, 500000);
+                int added = content == null ? -1 : memory.importJson(content);
+                runOnUiThread(() -> {
+                    routeTag = "[OFFLINE]";
+                    reply(added >= 0
+                            ? "Memory import ho gayi, Sir. " + added
+                            + " nayi baatein jud gayi. Ab kul "
+                            + memory.factCount() + " yaadein hain."
+                            : "Ye memory file samajh nahi aayi, Sir. "
+                            + "Export wali JSON file chuno.");
+                });
+            }).start();
+            return;
+        }
         String type = getContentResolver().getType(uri);
         if (type != null && type.startsWith("image/")) {
             try {
@@ -4515,6 +4656,14 @@ public class MainActivity extends Activity {
             } catch (Exception e) {
                 reply("Photo khul nahi payi, Sir.");
             }
+            return;
+        }
+        V6Engine.FileKind kind = V6Engine.fileKind(name, type);
+        if (kind == V6Engine.FileKind.ZIP || kind == V6Engine.FileKind.DOCX
+                || kind == V6Engine.FileKind.VIDEO
+                || kind == V6Engine.FileKind.AUDIO
+                || kind == V6Engine.FileKind.PDF) {
+            analyzeV6File(uri, name, kind, question);
             return;
         }
         if (!store.hasApiKey()) {
@@ -4968,4 +5117,942 @@ public class MainActivity extends Activity {
         logView.setText(old + " " + sentence);
         scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
     }
+
+    // ================= v6.0 ULTRON =================
+
+    private boolean systemOn() {
+        return SystemService.running
+                || prefs().getBoolean("system_on", false);
+    }
+
+    private void refreshSystemButton() {
+        if (systemButton != null) {
+            systemButton.setText(systemOn()
+                    ? "■ SYSTEM OFF KARO" : "● SYSTEM ON — HEY ULTRON");
+        }
+    }
+
+    private void toggleSystem() {
+        if (systemOn()) {
+            stopSystemMode();
+            reply("System band kar diya, Sir. Ab main hamesha nahi sununga. "
+                    + "MIC dabakar baat kar sakte ho.");
+        } else {
+            startSystemMode();
+        }
+        refreshSystemButton();
+    }
+
+    private void startSystemMode() {
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+                != PackageManager.PERMISSION_GRANTED) {
+            pendingCommand = "system on karo";
+            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},
+                    REQ_MIC);
+            reply("System ON ke liye mic permission chahiye, Sir. Allow karo.");
+            return;
+        }
+        Intent i = new Intent(this, SystemService.class);
+        i.setAction(SystemService.ACTION_START);
+        try {
+            if (Build.VERSION.SDK_INT >= 26) startForegroundService(i);
+            else startService(i);
+            prefs().edit().putBoolean("system_on", true).apply();
+            reply("System ON, Sir. Ab main hamesha sun raha hoon — "
+                    + "\"Hey Ultron\" bolo, main jaag jaunga. "
+                    + "Band karne ke liye bolo \"system band karo\" ya button dabao. "
+                    + "Dhyaan rahe, battery thodi zyada lagegi.");
+        } catch (Exception e) {
+            reply("System ON nahi hua, Sir: " + e.getMessage());
+        }
+        refreshSystemButton();
+    }
+
+    private void stopSystemMode() {
+        Intent i = new Intent(this, SystemService.class);
+        i.setAction(SystemService.ACTION_STOP);
+        try { startService(i); } catch (Exception ignored) { }
+        prefs().edit().putBoolean("system_on", false).apply();
+        refreshSystemButton();
+    }
+
+    private void handleV6Intent(Intent intent) {
+        if (intent == null) return;
+        String sentTo = intent.getStringExtra("v6_sent_to");
+        if (sentTo != null && !sentTo.isEmpty()) {
+            intent.removeExtra("v6_sent_to");
+            routeTag = "[OFFLINE]";
+            reply(sentTo + " ko message bhej diya, Sir. Kaam ho gaya.");
+        }
+        long scheduleId = intent.getLongExtra("v6_schedule_id", -1);
+        if (scheduleId >= 0) {
+            intent.removeExtra("v6_schedule_id");
+            runScheduledPost(scheduleId);
+        }
+        String voiceCmd = intent.getStringExtra("v6_voice_command");
+        if (voiceCmd != null && !voiceCmd.isEmpty()) {
+            intent.removeExtra("v6_voice_command");
+            if ("__wake__".equals(voiceCmd)) {
+                reply("Boliye, Sir. Main sun raha hoon.");
+                uiHandler.postDelayed(() -> startListening(false), 900);
+            } else if (voiceCmd.startsWith("__ringing__:")) {
+                String name = voiceCmd.substring("__ringing__:".length());
+                routeTag = "[OFFLINE]";
+                reply("Mexo Sir, " + name + " ka call aa raha hai. "
+                        + "Utha lu ya kaat du? Bolo \"haan uthao\" ya \"kaato\".");
+                uiHandler.postDelayed(() -> startListening(false), 1600);
+            } else {
+                handleCommand(voiceCmd);
+            }
+        }
+        refreshSystemButton();
+    }
+
+    private boolean handleV6Command(String cmd, String s) {
+        // 8. System ON/OFF + wake
+        if (V6Engine.isSystemOff(cmd)) {
+            stopSystemMode();
+            reply("System band kar diya, Sir.");
+            return true;
+        }
+        if (V6Engine.isSystemOn(cmd)) {
+            startSystemMode();
+            return true;
+        }
+        if (V6Engine.isWakePhrase(cmd)
+                && V6Engine.commandAfterWake(cmd).isEmpty()) {
+            reply("Boliye, Sir. Main haazir hoon.");
+            return true;
+        }
+        // 7. Call uthao / kaato
+        if (SystemService.ringing && V6Engine.isRejectCall(cmd)) {
+            rejectCall();
+            return true;
+        }
+        if (SystemService.ringing && V6Engine.isAnswerCall(cmd)) {
+            answerCall();
+            return true;
+        }
+        if (has(s, "call uthao", "call kaato") && !SystemService.ringing) {
+            reply("Abhi koi call nahi aa raha, Sir. Call aayega to main "
+                    + "naam bolke bata dunga, phir \"haan uthao\" bolna.");
+            return true;
+        }
+        // Memory pakki: export/import + recall sawaal (sab offline)
+        if (has(s, "memory export", "yaad export", "memory backup",
+                "yaad ka backup", "memory save karo file")) {
+            exportMemory();
+            return true;
+        }
+        if (has(s, "memory import", "yaad import", "memory lao",
+                "backup se yaad")) {
+            pendingFileQuestion = "__memory_import__";
+            pickFile("__memory_import__");
+            reply("Memory wali file chuno, Sir. Main merge kar dunga, "
+                    + "purani yaad nahi mitegi.");
+            return true;
+        }
+        if (has(s, "meri pasand kya", "mujhe kya pasand", "meri pasand batao")) {
+            reply(preferenceReply());
+            return true;
+        }
+        if (has(s, "kal kya baat", "kal kya bola", "pichhle din kya baat",
+                "kal ki baat")) {
+            reply(yesterdayReply());
+            return true;
+        }
+        if (has(s, "mera college kaunsa", "mera college konsa",
+                "mera college kya", "college kaunsa hai mera",
+                "mera naam kya", "main kaun hu", "main kon hu")) {
+            String answer = recallAnswer(cmd);
+            if (answer != null) {
+                reply(answer);
+                return true;
+            }
+        }
+        // 9. Improvement list
+        String note = V6Engine.improvementNote(cmd);
+        if (note != null) {
+            boolean ok = v6Store.addImprovement(note);
+            reply(ok ? "Improvement list me likh liya, Sir: \"" + note
+                    + "\". \"Improvement list batao\" bolo to suna dunga."
+                    : "Note save nahi hua, Sir. Dobara bolo.");
+            return true;
+        }
+        if (has(s, "improvement share", "improvement list share",
+                "improvement bhejo")) {
+            shareImprovements();
+            return true;
+        }
+        if (V6Engine.isImprovementList(cmd)) {
+            String text = v6Store.improvementsText();
+            setBriefing(text);
+            reply(text);
+            return true;
+        }
+        if (V6Engine.isFeatureRequest(cmd)) {
+            v6Store.addImprovement("Feature maanga: " + cmd);
+            reply("Sir, naya feature code se banta hai, main khud apna code "
+                    + "badal ke naya version install nahi kar sakta. "
+                    + "Ye baat improvement list me likh li hai — agle update "
+                    + "me Mexo ke saath ye feature banega. Chhota shortcut "
+                    + "chahiye to bolo: \"naya command banao jab main bolu "
+                    + "X to Y karo\", wo main abhi seekh lunga.");
+            return true;
+        }
+        // 12. Schedule post
+        if (V6Engine.isPostHowTo(cmd)) {
+            String platform = V6Engine.schedulePlatform(cmd);
+            reply(V6Engine.postHowTo(platform == null ? "instagram" : platform,
+                    telegramBotReady()));
+            return true;
+        }
+        if (V6Engine.isScheduleList(cmd)) {
+            reply(v6Store.schedulesText());
+            return true;
+        }
+        if (V6Engine.isScheduleCancel(cmd)) {
+            String platform = V6Engine.schedulePlatform(cmd);
+            int removed = v6Store.cancelSchedules(platform);
+            reply(removed > 0
+                    ? removed + " scheduled post cancel kar diye, Sir."
+                    : "Cancel karne ko koi scheduled post nahi hai, Sir.");
+            return true;
+        }
+        if (V6Engine.isSchedulePost(cmd)) {
+            schedulePost(cmd);
+            return true;
+        }
+        // 10. Voice change voice se
+        String vc = V6Engine.voiceChange(cmd);
+        if (vc != null) {
+            changeVoice(vc);
+            return true;
+        }
+        // 1/6/11. Screen dekho / screenshot
+        if (V6Engine.isScreenshot(cmd)) {
+            requestScreenCapture("screenshot", V6Engine.screenshotFolder(cmd));
+            return true;
+        }
+        if (V6Engine.isScreenLook(cmd)) {
+            requestScreenCapture("look", null);
+            return true;
+        }
+        // Accessibility setup command
+        if (has(s, "accessibility on", "accessibility kholo",
+                "auto send on", "auto-send on")) {
+            reply(UltronAccessibilityService.isRunning()
+                    ? "Accessibility pehle se ON hai, Sir. Auto-send chalega."
+                    : "Settings khol raha hoon, Sir. Accessibility me ULTRON "
+                    + "chunke ON kar do, phir message khud bhej dunga.");
+            if (!UltronAccessibilityService.isRunning()) {
+                try {
+                    startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+                } catch (Exception ignored) { }
+            }
+            return true;
+        }
+        // 3. App khol ke message SEND
+        V6Engine.SendTask task = V6Engine.parseSendTask(cmd);
+        if (task != null && !"sms".equals(task.app)) {
+            autoSend(task, cmd, s);
+            return true;
+        }
+        return false;
+    }
+
+    private void changeVoice(String kind) {
+        switch (kind) {
+            case "deeper":
+                prefs().edit().putInt("voice_warp", 90)
+                        .putFloat("voice_pitch", 0.50f).apply();
+                setVoicePreset("ultron");
+                reply("Awaaz aur gehri kar di, Sir. Ab main Ultron ki tarah "
+                        + "bhaari awaaz me bolunga.");
+                break;
+            case "lighter":
+                prefs().edit().putInt("voice_warp", 35)
+                        .putFloat("voice_pitch", 0.78f).apply();
+                applyVoicePreset();
+                reply("Awaaz halki kar di, Sir.");
+                break;
+            case "normal":
+                prefs().edit().remove("voice_warp")
+                        .putFloat("voice_pitch", 0.82f).apply();
+                setVoicePreset("normal");
+                reply("Normal awaaz laga di, Sir.");
+                break;
+            case "jarvis":
+                prefs().edit().remove("voice_warp")
+                        .putFloat("voice_pitch", 0.72f).apply();
+                setVoicePreset("jarvis");
+                reply("Jarvis wali awaaz laga di, Sir.");
+                break;
+            default: // cycle
+                String cur = voicePreset();
+                String next = "ultron".equals(cur) ? "jarvis"
+                        : "jarvis".equals(cur) ? "normal" : "ultron";
+                prefs().edit().remove("voice_warp").apply();
+                setVoicePreset(next);
+                reply("Awaaz badal di, Sir. Ab " + voicePresetLabel()
+                        + " chal rahi hai. Aur gehri chahiye to bolo "
+                        + "\"awaaz aur gehri karo\".");
+                break;
+        }
+    }
+
+    // ---------- 3. Auto-send (Accessibility) ----------
+    private void autoSend(V6Engine.SendTask task, String cmd, String s) {
+        if (!UltronAccessibilityService.isRunning()) {
+            // Draft wala purana tareeka + saaf batao.
+            new AlertDialog.Builder(this)
+                    .setTitle("Auto-send ke liye ek setting")
+                    .setMessage("Sir, message khud type karke SEND dabane ke liye "
+                            + "Accessibility ON karna hoga (ek baar). Abhi main "
+                            + "chat khol ke message taiyaar kar deta hoon, "
+                            + "Send aapko dabana hoga.")
+                    .setPositiveButton("Accessibility ON karo", (d, w) -> {
+                        try {
+                            startActivity(new Intent(
+                                    Settings.ACTION_ACCESSIBILITY_SETTINGS));
+                        } catch (Exception ignored) { }
+                    })
+                    .setNegativeButton("Draft kholo", (d, w) ->
+                            draftSend(task, cmd, s))
+                    .show();
+            speak("Sir, auto-send ke liye Accessibility ON karna hoga. "
+                    + "Screen par option diya hai.");
+            return;
+        }
+        String pkg = V6Engine.packageForApp(task.app);
+        if ("whatsapp".equals(task.app)) {
+            if (!ensureContactsPermission(cmd)) return;
+            List<Contact> contacts = findContacts(cleanName(task.recipient));
+            if (contacts.isEmpty()) {
+                reply("\"" + task.recipient + "\" naam ka contact nahi mila, Sir. "
+                        + "Galat bande ko nahi bhejunga. Sahi naam bolo.");
+                return;
+            }
+            pickContact(contacts, "Kisko bhejun? Pakka karo", contact -> {
+                UltronAccessibilityService.queueSend(pkg, contact.name, task.message);
+                openWhatsApp(contact, task.message);
+                reply(contact.name + " ko \"" + task.message
+                        + "\" bhej raha hoon, Sir. Chat khulte hi Send dab jayega.");
+            });
+            return;
+        }
+        // Telegram / Instagram: username ya naam se app kholo, accessibility type+send.
+        UltronAccessibilityService.queueSend(pkg, task.recipient, task.message);
+        boolean opened = false;
+        if ("telegram".equals(task.app)
+                && CommandParser.firstUsername(task.recipient) != null) {
+            String user = CommandParser.firstUsername(task.recipient);
+            opened = openPackageUrl("https://t.me/" + user, pkg);
+        }
+        if (!opened) opened = openAppByName(task.app);
+        if (opened) {
+            reply(task.app + " khol diya, Sir. " + task.recipient + " ki chat "
+                    + "kholo, message main type karke bhej dunga. "
+                    + "Chat na khule to naam par tap kar do.");
+        } else {
+            reply(task.app + " app nahi mila, Sir.");
+        }
+    }
+
+    private void draftSend(V6Engine.SendTask task, String cmd, String s) {
+        switch (task.app) {
+            case "whatsapp": handleWhatsApp(cmd, s); break;
+            case "telegram": handleTelegram(cmd, s); break;
+            case "instagram": handleInstagram(cmd, s); break;
+            default: handleGenericMessage(cmd, s); break;
+        }
+    }
+
+    // ---------- 7. Call answer/reject ----------
+    private void answerCall() {
+        try {
+            TelecomManager tm = (TelecomManager) getSystemService(TELECOM_SERVICE);
+            if (tm != null && Build.VERSION.SDK_INT >= 26) {
+                tm.acceptRingingCall();
+                reply("Call utha liya, Sir. Baat karo.");
+                return;
+            }
+        } catch (SecurityException e) {
+            reply("Call uthane ki permission nahi hai, Sir. Settings me "
+                    + "Phone permission Allow karo, phir main utha dunga.");
+            return;
+        } catch (Exception ignored) { }
+        reply("Call utha nahi paya, Sir. Screen se utha lo.");
+    }
+
+    private void rejectCall() {
+        try {
+            TelecomManager tm = (TelecomManager) getSystemService(TELECOM_SERVICE);
+            if (tm != null && Build.VERSION.SDK_INT >= 28) {
+                boolean ok = tm.endCall();
+                if (ok) {
+                    reply("Call kaat diya, Sir.");
+                    return;
+                }
+            }
+        } catch (Exception ignored) { }
+        reply("Call kaat nahi paya, Sir. Android ye permission aam app ko "
+                + "nahi deta — screen se kaat do. Uthana main kar dunga.");
+    }
+
+    // ---------- 1/6/11. Screen capture ----------
+    private void requestScreenCapture(String action, String folder) {
+        pendingScreenAction = action;
+        pendingScreenFolder = folder;
+        try {
+            MediaProjectionManager mpm = (MediaProjectionManager)
+                    getSystemService(MEDIA_PROJECTION_SERVICE);
+            startActivityForResult(mpm.createScreenCaptureIntent(),
+                    REQ_PROJECTION);
+            addLog("JARVIS", "Screen ki permission maang raha hoon, Sir. "
+                    + "\"Start now\" dabao.  " + routeTag);
+        } catch (Exception e) {
+            reply("Screen capture shuru nahi hua, Sir: " + e.getMessage());
+        }
+    }
+
+    private void captureScreen(int resultCode, Intent data) {
+        final String action = pendingScreenAction;
+        final String folder = pendingScreenFolder;
+        pendingScreenAction = null;
+        pendingScreenFolder = null;
+        new Thread(() -> {
+            MediaProjection projection = null;
+            VirtualDisplay display = null;
+            ImageReader reader = null;
+            try {
+                MediaProjectionManager mpm = (MediaProjectionManager)
+                        getSystemService(MEDIA_PROJECTION_SERVICE);
+                projection = mpm.getMediaProjection(resultCode, data);
+                DisplayMetrics metrics = getResources().getDisplayMetrics();
+                int w = metrics.widthPixels;
+                int h = metrics.heightPixels;
+                int dpi = metrics.densityDpi;
+                reader = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 2);
+                display = projection.createVirtualDisplay("ultron-screen",
+                        w, h, dpi, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                        reader.getSurface(), null, null);
+                Thread.sleep(700);
+                Image image = reader.acquireLatestImage();
+                if (image == null) {
+                    Thread.sleep(500);
+                    image = reader.acquireLatestImage();
+                }
+                if (image == null) {
+                    runOnUiThread(() -> reply(
+                            "Screenshot nahi ban paya, Sir. Dobara bolo."));
+                    return;
+                }
+                Image.Plane plane = image.getPlanes()[0];
+                ByteBuffer buffer = plane.getBuffer();
+                int pixelStride = plane.getPixelStride();
+                int rowStride = plane.getRowStride();
+                int rowPadding = rowStride - pixelStride * w;
+                Bitmap bitmap = Bitmap.createBitmap(
+                        w + rowPadding / pixelStride, h, Bitmap.Config.ARGB_8888);
+                bitmap.copyPixelsFromBuffer(buffer);
+                image.close();
+                Bitmap cropped = Bitmap.createBitmap(bitmap, 0, 0, w, h);
+                runOnUiThread(() -> {
+                    if ("look".equals(action)) {
+                        askGeminiVision(cropped,
+                                "Ye Mexo ke phone ki screen hai. Hinglish me batao: "
+                                + "screen par kya hai, koi kami/gadbad dikhe to wo, "
+                                + "aur aage kya karna chahiye. Short aur saaf.");
+                    } else {
+                        String path = saveScreenshot(cropped, folder);
+                        reply(path != null
+                                ? "Screenshot le liya, Sir. Save ho gaya: " + path
+                                : "Screenshot save nahi ho paya, Sir.");
+                    }
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> reply(
+                        "Screen capture me gadbad, Sir: " + e.getMessage()));
+            } finally {
+                try { if (display != null) display.release(); } catch (Exception ignored) { }
+                try { if (reader != null) reader.close(); } catch (Exception ignored) { }
+                try { if (projection != null) projection.stop(); } catch (Exception ignored) { }
+            }
+        }).start();
+    }
+
+    /** Screenshot gallery me named folder me save. Path wapas. */
+    private String saveScreenshot(Bitmap bitmap, String folder) {
+        String name = "Ultron-" + new SimpleDateFormat("yyyyMMdd-HHmmss",
+                Locale.ENGLISH).format(new Date()) + ".png";
+        String rel = folder == null || folder.isEmpty()
+                ? "Pictures/Ultron" : folder;
+        if (!rel.contains("/")) rel = "Pictures/" + rel;
+        try {
+            ContentValues values = new ContentValues();
+            values.put(MediaStore.Images.Media.DISPLAY_NAME, name);
+            values.put(MediaStore.Images.Media.MIME_TYPE, "image/png");
+            if (Build.VERSION.SDK_INT >= 29) {
+                values.put(MediaStore.Images.Media.RELATIVE_PATH, rel);
+            }
+            Uri uri = getContentResolver().insert(
+                    MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values);
+            if (uri == null) return null;
+            try (OutputStream out = getContentResolver().openOutputStream(uri)) {
+                if (out == null) return null;
+                bitmap.compress(Bitmap.CompressFormat.PNG, 100, out);
+            }
+            return rel + "/" + name;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private void askGeminiVision(Bitmap bitmap, String prompt) {
+        routeTag = "[ONLINE]";
+        String key = store.getApiKey();
+        if (key == null || key.isEmpty()) {
+            reply("Screen samajhne ke liye Gemini key chahiye, Sir. "
+                    + "Settings me free key dalo. Screenshot bina key ke bhi "
+                    + "le sakta hoon — bolo \"screenshot lo\".");
+            return;
+        }
+        setHudState(HudRingView.State.THINKING);
+        addLog("JARVIS", "Screen dekh raha hoon, Sir...");
+        new Thread(() -> {
+            try {
+                Bitmap scaled = scaleToMax(bitmap, 1024);
+                ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                scaled.compress(Bitmap.CompressFormat.JPEG, 85, baos);
+                String base64 = android.util.Base64.encodeToString(
+                        baos.toByteArray(), android.util.Base64.NO_WRAP);
+                GeminiClient.askVision(this, key, base64, "image/jpeg", prompt,
+                        new GeminiClient.Callback() {
+                            @Override public void onResult(String text) {
+                                runOnUiThread(() -> {
+                                    setBriefing(text.trim());
+                                    reply(text.trim());
+                                });
+                            }
+                            @Override public void onError(String message) {
+                                runOnUiThread(() -> {
+                                    setHudState(HudRingView.State.IDLE);
+                                    reply("Screen samajh nahi aayi, Sir. " + message);
+                                });
+                            }
+                        });
+            } catch (Exception e) {
+                runOnUiThread(() -> {
+                    setHudState(HudRingView.State.IDLE);
+                    reply("Screen taiyaar nahi ho payi, Sir.");
+                });
+            }
+        }).start();
+    }
+
+    // ---------- Memory export/recall ----------
+    private void exportMemory() {
+        new Thread(() -> {
+            String json = memory.exportJson();
+            String path = null;
+            try {
+                ContentValues values = new ContentValues();
+                values.put(MediaStore.Downloads.DISPLAY_NAME,
+                        "mexo-jarvis-memory.json");
+                values.put(MediaStore.Downloads.MIME_TYPE, "application/json");
+                if (Build.VERSION.SDK_INT >= 29) {
+                    values.put(MediaStore.Downloads.RELATIVE_PATH,
+                            "Download/Ultron");
+                }
+                Uri uri = getContentResolver().insert(
+                        MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+                if (uri != null) {
+                    try (OutputStream out =
+                                 getContentResolver().openOutputStream(uri)) {
+                        out.write(json.getBytes(StandardCharsets.UTF_8));
+                    }
+                    path = "Download/Ultron/mexo-jarvis-memory.json";
+                }
+            } catch (Exception ignored) { }
+            final String savedPath = path;
+            runOnUiThread(() -> {
+                routeTag = "[OFFLINE]";
+                reply(savedPath != null
+                        ? "Memory backup ban gaya, Sir: " + savedPath
+                        + ". Is file ko PC par le jaakar wahan "
+                        + "\"memory import karo\" se wahi yaadein aa jayengi."
+                        : "Memory backup save nahi hua, Sir.");
+            });
+        }).start();
+    }
+
+    private String preferenceReply() {
+        List<String> hits = V5Engine.semanticRecall(
+                "pasand favourite", memory.list(), 5);
+        StringBuilder sb = new StringBuilder();
+        for (String h : hits) {
+            if (h.toLowerCase(Locale.ROOT).contains("pasand")
+                    || h.toLowerCase(Locale.ROOT).contains("favourite")
+                    || h.toLowerCase(Locale.ROOT).contains("favorite")) {
+                sb.append("• ").append(h).append("\n");
+            }
+        }
+        List<String> songs = memory.topUse("song", 3);
+        if (!songs.isEmpty()) {
+            sb.append("• Zyada sunne wale gaane: ")
+                    .append(String.join(", ", songs)).append("\n");
+        }
+        if (sb.length() == 0) {
+            return "Abhi aapki pasand note nahi hai, Sir. Bolo jaise: "
+                    + "\"mujhe lofi gaane pasand hain\" — main yaad rakh lunga.";
+        }
+        return "Aapki pasand, Sir:\n" + sb.toString().trim();
+    }
+
+    private String yesterdayReply() {
+        List<String> recent = memory.recentConversation(30);
+        if (recent.isEmpty()) {
+            return "Kal ki baat-cheet yaad nahi hai, Sir. "
+                    + "Ab se sab baatein note hoti hain.";
+        }
+        StringBuilder sb = new StringBuilder(
+                "Pichhli baat-cheet ye rahi, Sir:\n");
+        int from = Math.max(0, recent.size() - 10);
+        for (int i = from; i < recent.size(); i++) {
+            sb.append(recent.get(i)).append("\n");
+        }
+        return sb.toString().trim();
+    }
+
+    /** "Mera college kaunsa hai" type sawaal ka yaad se jawab. */
+    private String recallAnswer(String cmd) {
+        List<String> hits = V5Engine.semanticRecall(cmd, memory.list(), 3);
+        for (String h : hits) {
+            String low = h.toLowerCase(Locale.ROOT);
+            if (low.contains("college") || low.contains("naam")
+                    || low.contains("mexo")) {
+                return h + " — aapne bataya tha, Sir.";
+            }
+        }
+        return null;
+    }
+
+    // ---------- 9. Improvement share ----------
+    private void shareImprovements() {
+        String text = v6Store.improvementsText();
+        Intent share = new Intent(Intent.ACTION_SEND);
+        share.setType("text/plain");
+        share.putExtra(Intent.EXTRA_SUBJECT, "JARVIS Improvements — Mexo");
+        share.putExtra(Intent.EXTRA_TEXT, text);
+        try {
+            startActivity(Intent.createChooser(share, "Improvement list bhejo"));
+            reply("Improvement list share karne ke liye khol di, Sir.");
+        } catch (Exception e) {
+            reply("Share nahi khula, Sir. List yahi hai:\n" + text);
+        }
+    }
+
+    // ---------- 12. Schedule post ----------
+    private boolean telegramBotReady() {
+        return store.hasSecret("tg_bot")
+                && !prefs().getString("tg_channel", "").trim().isEmpty();
+    }
+
+    private void schedulePost(String cmd) {
+        String platform = V6Engine.schedulePlatform(cmd);
+        long when = V6Engine.parseWhenMillis(cmd, System.currentTimeMillis());
+        String caption = V6Engine.scheduleCaption(cmd);
+        if (when < 0) {
+            reply("Post ka time samajh nahi aaya, Sir. Bolo jaise: \"kal 7 baje "
+                    + platform + " post schedule karo, caption ...\"");
+            return;
+        }
+        if (caption == null || caption.isEmpty()) {
+            EditText capInput = new EditText(this);
+            capInput.setHint("Post ka caption likho");
+            new AlertDialog.Builder(this)
+                    .setTitle(platform + " post caption")
+                    .setView(capInput)
+                    .setPositiveButton("Schedule karo", (d, w) -> {
+                        String cap = capInput.getText().toString().trim();
+                        if (!cap.isEmpty()) saveSchedule(platform, when, cap);
+                    })
+                    .setNegativeButton("Cancel", null)
+                    .show();
+            speak("Caption kya rakhu, Sir? Screen par likh do.");
+            return;
+        }
+        saveSchedule(platform, when, caption);
+    }
+
+    private void saveSchedule(String platform, long when, String caption) {
+        V6Engine.ScheduledPost sp = v6Store.addSchedule(when, platform, caption);
+        armScheduleAlarm(sp);
+        String whenText = new SimpleDateFormat("EEE d MMM, h:mm a",
+                Locale.ENGLISH).format(new Date(when));
+        reply("Schedule kar diya, Sir. " + platform + " post " + whenText
+                + " par hoga, caption: \"" + caption + "\". "
+                + V6Engine.postHowTo(platform, telegramBotReady()));
+    }
+
+    private void armScheduleAlarm(V6Engine.ScheduledPost sp) {
+        try {
+            Intent i = new Intent(this, ReminderReceiver.class);
+            i.putExtra(ReminderReceiver.EXTRA_TEXT,
+                    sp.platform + " post ka time ho gaya, Sir: \"" + sp.caption + "\"");
+            i.putExtra("v6_schedule_id", sp.id);
+            PendingIntent pending = PendingIntent.getBroadcast(this,
+                    (int) (sp.id & 0x7fffffff), i,
+                    PendingIntent.FLAG_UPDATE_CURRENT
+                            | PendingIntent.FLAG_IMMUTABLE);
+            AlarmManager am = (AlarmManager) getSystemService(ALARM_SERVICE);
+            if (am == null) return;
+            try {
+                if (Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms()) {
+                    am.setExactAndAllowWhileIdle(
+                            AlarmManager.RTC_WAKEUP, sp.whenMillis, pending);
+                } else {
+                    am.setAndAllowWhileIdle(
+                            AlarmManager.RTC_WAKEUP, sp.whenMillis, pending);
+                }
+            } catch (SecurityException e) {
+                am.setAndAllowWhileIdle(
+                        AlarmManager.RTC_WAKEUP, sp.whenMillis, pending);
+            }
+        } catch (Exception ignored) { }
+    }
+
+    private void scheduleAllPosts() {
+        if (v6Store == null) return;
+        long now = System.currentTimeMillis();
+        for (V6Engine.ScheduledPost sp : v6Store.schedules()) {
+            if (!sp.done && sp.whenMillis > now) armScheduleAlarm(sp);
+        }
+    }
+
+    private void runScheduledPost(long id) {
+        V6Engine.ScheduledPost sp = v6Store.byId(id);
+        if (sp == null || sp.done) return;
+        routeTag = "[OFFLINE]";
+        if ("telegram".equals(sp.platform) && telegramBotReady()) {
+            sendTelegramBotPost(sp);
+            return;
+        }
+        v6Store.markDone(id);
+        copyToClipboard("post caption", sp.caption);
+        boolean opened = openAppByName(sp.platform);
+        reply("Sir, " + sp.platform + " post ka time ho gaya. Caption copy "
+                + "kar diya hai: \"" + sp.caption + "\". "
+                + (opened ? "App khol diya hai — photo/video chunke caption "
+                        + "paste karke Post dabao."
+                        : "App kholo, caption paste karke Post dabao."));
+    }
+
+    private void sendTelegramBotPost(V6Engine.ScheduledPost sp) {
+        String token = store.getSecret("tg_bot");
+        String channel = prefs().getString("tg_channel", "").trim();
+        new Thread(() -> {
+            String result;
+            try {
+                String url = "https://api.telegram.org/bot" + token
+                        + "/sendMessage";
+                JSONObject body = new JSONObject();
+                body.put("chat_id", channel);
+                body.put("text", sp.caption);
+                HttpURLConnection conn = (HttpURLConnection)
+                        new URL(url).openConnection();
+                conn.setRequestMethod("POST");
+                conn.setRequestProperty("Content-Type", "application/json");
+                conn.setDoOutput(true);
+                conn.setConnectTimeout(10000);
+                conn.setReadTimeout(15000);
+                try (OutputStream out = conn.getOutputStream()) {
+                    out.write(body.toString().getBytes(StandardCharsets.UTF_8));
+                }
+                int code = conn.getResponseCode();
+                result = code == 200
+                        ? "Telegram channel par post bhej diya, Sir: \""
+                                + sp.caption + "\""
+                        : "Telegram post nahi gaya, Sir. Bot/channel check karo "
+                                + "(code " + code + "). Caption: \"" + sp.caption + "\"";
+            } catch (Exception e) {
+                result = "Telegram post me gadbad, Sir: " + e.getMessage();
+            }
+            v6Store.markDone(sp.id);
+            final String msg = result;
+            runOnUiThread(() -> {
+                routeTag = "[ONLINE]";
+                reply(msg);
+            });
+        }).start();
+    }
+
+    // ---------- 4. Zip/video/pdf/docx/audio read ----------
+    private void analyzeV6File(Uri uri, String name, V6Engine.FileKind kind,
+                               String question) {
+        setHudState(HudRingView.State.THINKING);
+        setBriefing("File padh raha hoon: " + name + "…");
+        new Thread(() -> {
+            try {
+                if (kind == V6Engine.FileKind.VIDEO
+                        || kind == V6Engine.FileKind.AUDIO) {
+                    analyzeMediaFile(uri, name, kind, question);
+                    return;
+                }
+                String content;
+                String head;
+                try (InputStream in = getContentResolver().openInputStream(uri)) {
+                    if (in == null) throw new Exception("file nahi khuli");
+                    if (kind == V6Engine.FileKind.ZIP) {
+                        V6Engine.ZipRead zip = V6Engine.readZip(in, 50000);
+                        head = "Zip ke andar " + zip.entries.size() + " cheezein:\n"
+                                + String.join("\n", zip.entries);
+                        content = head + "\n" + zip.text;
+                    } else if (kind == V6Engine.FileKind.DOCX) {
+                        content = V6Engine.readDocxText(in, 50000);
+                        head = "Document: " + name;
+                    } else { // PDF: pehla page render karke vision
+                        runOnUiThread(() -> analyzePdf(uri, name, question));
+                        return;
+                    }
+                }
+                if (content == null || content.trim().isEmpty()) {
+                    runOnUiThread(() -> {
+                        setHudState(HudRingView.State.IDLE);
+                        reply("Is file se padhne layak text nahi mila, Sir.\n" + head);
+                    });
+                    return;
+                }
+                if (!store.hasApiKey()) {
+                    String excerpt = content.length() > 1500
+                            ? content.substring(0, 1500) + "…" : content;
+                    runOnUiThread(() -> {
+                        setHudState(HudRingView.State.IDLE);
+                        setBriefing(content);
+                        routeTag = "[OFFLINE]";
+                        reply("File padh li, Sir (bina API). " + head
+                                + "\nDetail BRIEFING panel me hai.");
+                    });
+                    return;
+                }
+                String prompt = (question == null || question.trim().isEmpty()
+                        ? "Is file ko Hinglish me summarize karo: main points, "
+                        + "important data, koi galti/dhyaan dene wali baat."
+                        : question)
+                        + "\n\nFile: " + name + "\n\n--- CONTENT ---\n" + content;
+                GeminiClient.ask(this, store.getApiKey(), prompt,
+                        memory.contextForPrompt(), new GeminiClient.Callback() {
+                            @Override public void onResult(String text) {
+                                runOnUiThread(() -> {
+                                    setBriefing(head + "\n\n" + text.trim());
+                                    setHudState(HudRingView.State.IDLE);
+                                    routeTag = "[ONLINE]";
+                                    reply("File samajh gaya, Sir. " + head
+                                            + "\n" + firstSentences(text, 2));
+                                });
+                            }
+                            @Override public void onError(String message) {
+                                runOnUiThread(() -> {
+                                    setHudState(HudRingView.State.IDLE);
+                                    setBriefing(content);
+                                    routeTag = "[OFFLINE]";
+                                    reply("AI summary nahi aayi, Sir, lekin file "
+                                            + "padh li hai. " + head
+                                            + "\nDetail BRIEFING panel me hai.");
+                                });
+                            }
+                        });
+            } catch (Exception e) {
+                runOnUiThread(() -> {
+                    setHudState(HudRingView.State.IDLE);
+                    reply("File padh nahi paya, Sir: " + e.getMessage());
+                });
+            }
+        }).start();
+    }
+
+    private void analyzeMediaFile(Uri uri, String name,
+                                  V6Engine.FileKind kind, String question) {
+        MediaMetadataRetriever retriever = new MediaMetadataRetriever();
+        try {
+            retriever.setDataSource(this, uri);
+            String dur = retriever.extractMetadata(
+                    MediaMetadataRetriever.METADATA_KEY_DURATION);
+            long millis = dur == null ? -1 : Long.parseLong(dur);
+            String info = (kind == V6Engine.FileKind.VIDEO ? "Video" : "Audio")
+                    + ": " + name + ", lambai "
+                    + V6Engine.formatDuration(millis) + ".";
+            Bitmap frame = null;
+            if (kind == V6Engine.FileKind.VIDEO) {
+                frame = retriever.getFrameAtTime(
+                        Math.max(0, millis * 500),
+                        MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
+            }
+            final Bitmap finalFrame = frame;
+            runOnUiThread(() -> {
+                setHudState(HudRingView.State.IDLE);
+                if (finalFrame != null && store.hasApiKey()) {
+                    reply(info + " Ek frame dekh ke batata hoon kya hai.");
+                    askGeminiVision(finalFrame,
+                            "Ye video ka ek frame hai (" + info + "). Hinglish me "
+                            + "batao video me kya dikh raha hai. "
+                            + (question == null ? "" : question));
+                } else {
+                    routeTag = "[OFFLINE]";
+                    reply(info + (kind == V6Engine.FileKind.AUDIO
+                            ? " Audio sunke likhne ke liye abhi API transcription "
+                            + "nahi joda, Sir — improvement list me daal sakte ho."
+                            : " Frame nahi mila ya Gemini key nahi hai, Sir."));
+                }
+            });
+        } catch (Exception e) {
+            runOnUiThread(() -> {
+                setHudState(HudRingView.State.IDLE);
+                reply("Media file padh nahi paya, Sir: " + e.getMessage());
+            });
+        } finally {
+            try { retriever.release(); } catch (Exception ignored) { }
+        }
+    }
+
+    private void analyzePdf(Uri uri, String name, String question) {
+        new Thread(() -> {
+            ParcelFileDescriptor fd = null;
+            PdfRenderer renderer = null;
+            try {
+                fd = getContentResolver().openFileDescriptor(uri, "r");
+                if (fd == null) throw new Exception("PDF nahi khula");
+                renderer = new PdfRenderer(fd);
+                int pages = renderer.getPageCount();
+                PdfRenderer.Page page = renderer.openPage(0);
+                Bitmap bitmap = Bitmap.createBitmap(
+                        Math.max(1, page.getWidth() * 2),
+                        Math.max(1, page.getHeight() * 2),
+                        Bitmap.Config.ARGB_8888);
+                bitmap.eraseColor(Color.WHITE);
+                page.render(bitmap, null, null,
+                        PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
+                page.close();
+                runOnUiThread(() -> {
+                    setHudState(HudRingView.State.IDLE);
+                    reply("PDF: " + name + ", kul " + pages + " page, Sir. "
+                            + "Pehla page dekh ke batata hoon.");
+                    askGeminiVision(bitmap,
+                            "Ye PDF ka pehla page hai (kul " + pages + " page). "
+                            + "Hinglish me summarize karo, important baatein batao. "
+                            + (question == null ? "" : question));
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> {
+                    setHudState(HudRingView.State.IDLE);
+                    reply("PDF padh nahi paya, Sir: " + e.getMessage());
+                });
+            } finally {
+                try { if (renderer != null) renderer.close(); } catch (Exception ignored) { }
+                try { if (fd != null) fd.close(); } catch (Exception ignored) { }
+            }
+        }).start();
+    }
+
 }
