@@ -5,7 +5,10 @@ import android.app.Activity;
 import android.app.AlarmManager;
 import android.app.AlertDialog;
 import android.app.PendingIntent;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.ContentValues;
+import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.ApplicationInfo;
@@ -45,9 +48,14 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Calendar;
@@ -83,6 +91,9 @@ public class MainActivity extends Activity {
     private int pendingUtterances = 0;
     private volatile HudRingView.State hudState = HudRingView.State.IDLE;
     private int utteranceSeq = 0;
+    private boolean maleVoiceFound = false;
+    private String maleVoiceName = "";
+    private boolean executingCustomCommand = false;
     // Dohraaye sawaal ka chhota cache (sawaal+memory context = key).
     private final Map<String, String> answerCache = new LinkedHashMap<>();
 
@@ -226,7 +237,7 @@ public class MainActivity extends Activity {
         root.addView(row);
 
         TextView hint = new TextView(this);
-        hint.setText("Try: 'Torch chalu karo'  •  'Ye kya hai'  •  'Yaad rakho mera exam kal hai'");
+        hint.setText("Try: 'YouTube pe Tum Hi Ho chalao'  •  'Rahul ko Telegram pe message bhejo hi'  •  'Google search karke batao aaj ka score'");
         hint.setTextColor(MUTED);
         hint.setTextSize(12);
         hint.setGravity(Gravity.CENTER);
@@ -280,8 +291,19 @@ public class MainActivity extends Activity {
 
     private void reply(String text) {
         addLog("JARVIS", text);
+        if (autoMemoryOn()) memory.addConversation("JARVIS", text);
         speak(text);
         if (!ttsReady) setHudState(HudRingView.State.IDLE);
+    }
+
+    private boolean autoMemoryOn() {
+        return getSharedPreferences("jarvis_prefs", MODE_PRIVATE)
+                .getBoolean("auto_memory", true);
+    }
+
+    private boolean googleSearchOn() {
+        return getSharedPreferences("jarvis_prefs", MODE_PRIVATE)
+                .getBoolean("google_search_answer", true);
     }
 
     // ---------------- Settings ----------------
@@ -309,6 +331,24 @@ public class MainActivity extends Activity {
         fastBox.setChecked(GeminiClient.isFastMode(this));
         box.addView(fastBox);
 
+        CheckBox memoryBox = new CheckBox(this);
+        memoryBox.setText("Sab baatein yaad rakho (sirf is phone me)");
+        memoryBox.setChecked(autoMemoryOn());
+        box.addView(memoryBox);
+
+        CheckBox searchBox = new CheckBox(this);
+        searchBox.setText("Latest sawaal par Google Search se jawab");
+        searchBox.setChecked(googleSearchOn());
+        box.addView(searchBox);
+
+        TextView memoryInfo = new TextView(this);
+        memoryInfo.setText("Yaad: " + memory.factCount() + " baatein, "
+                + memory.historyCount() + " purani baat-cheet lines. "
+                + "Bol kar mita sakte ho: \"saari yaadein mita do\".");
+        memoryInfo.setTextSize(13);
+        memoryInfo.setPadding(0, dp(8), 0, 0);
+        box.addView(memoryInfo);
+
         TextView voiceLabel = new TextView(this);
         voiceLabel.setText("Voice: " + voicePresetLabel() + "  (neeche se badlo)");
         voiceLabel.setTextSize(14);
@@ -317,7 +357,7 @@ public class MainActivity extends Activity {
         LinearLayout voiceRow = new LinearLayout(this);
         voiceRow.setOrientation(LinearLayout.HORIZONTAL);
         for (String[] preset : new String[][]{
-                {"ultron", "Ultron"}, {"jarvis", "Jarvis"}, {"normal", "Normal"}}) {
+                {"ultron", "Male Deep"}, {"jarvis", "Male Jarvis"}, {"normal", "Male Normal"}}) {
             Button b = smallButton(preset[1]);
             b.setOnClickListener(v -> {
                 setVoicePreset(preset[0]);
@@ -328,11 +368,32 @@ public class MainActivity extends Activity {
         }
         box.addView(voiceRow);
 
+        TextView maleInfo = new TextView(this);
+        maleInfo.setText(maleVoiceFound
+                ? "Male voice mili: " + maleVoiceName
+                : "Phone me male Hindi voice nahi mili. Neeche se voice data install karo, phir app dobara kholo.");
+        maleInfo.setTextSize(13);
+        maleInfo.setPadding(0, dp(8), 0, dp(4));
+        box.addView(maleInfo);
+        Button voiceData = smallButton("Male voice data install/check");
+        voiceData.setOnClickListener(v -> {
+            try {
+                startActivity(new Intent(TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA));
+            } catch (Exception e) {
+                Toast.makeText(this, "Voice settings nahi khuli", Toast.LENGTH_SHORT).show();
+            }
+        });
+        box.addView(voiceData);
+
         AlertDialog.Builder builder = new AlertDialog.Builder(this)
                 .setTitle("Settings")
                 .setView(box)
                 .setPositiveButton("Save", (d, w) -> {
                     GeminiClient.setFastMode(this, fastBox.isChecked());
+                    getSharedPreferences("jarvis_prefs", MODE_PRIVATE).edit()
+                            .putBoolean("auto_memory", memoryBox.isChecked())
+                            .putBoolean("google_search_answer", searchBox.isChecked())
+                            .apply();
                     String key = keyInput.getText().toString().trim();
                     if (key.isEmpty()) {
                         Toast.makeText(this, store.hasApiKey()
@@ -387,10 +448,10 @@ public class MainActivity extends Activity {
 
     // ---------------- Voice in / out ----------------
 
-    // Voice presets. Default Ultron-style: gehri male Hindi awaaz
-    // (reference dialogue ki pitch ~91 Hz measure hui thi — exact film
-    // awaaz nahi, usi feel ki gehri awaaz; rate tez rakha hai taaki
-    // fast communication slow na pade).
+    // Voice presets: teeno MALE. Default sabse gehri male awaaz.
+    // Phone me jo male Hindi/Indian-English voice milegi, wahi select hogi;
+    // na mile to pitch gehri karke male feel rakha jayega aur Settings me
+    // voice data install karne ka button milega.
     private String voicePreset() {
         return getSharedPreferences("jarvis_prefs", MODE_PRIVATE)
                 .getString("voice_preset", "ultron");
@@ -398,9 +459,9 @@ public class MainActivity extends Activity {
 
     private String voicePresetLabel() {
         switch (voicePreset()) {
-            case "jarvis": return "Jarvis (gehri, tez)";
-            case "normal": return "Normal";
-            default: return "Ultron-style (sabse gehri)";
+            case "jarvis": return "Male Jarvis (gehri, tez)";
+            case "normal": return "Male Normal";
+            default: return "Male Deep (sabse gehri)";
         }
     }
 
@@ -418,7 +479,8 @@ public class MainActivity extends Activity {
                 tts.setSpeechRate(0.98f);
                 break;
             case "normal":
-                tts.setPitch(1.0f);
+                // Normal bhi male hi rahega, female pitch nahi.
+                tts.setPitch(0.82f);
                 tts.setSpeechRate(1.0f);
                 break;
             default: // ultron
@@ -426,6 +488,78 @@ public class MainActivity extends Activity {
                 tts.setSpeechRate(0.92f);
                 break;
         }
+    }
+
+    /**
+     * Phone ki voices me se male Hindi voice chuno.
+     * Google voice codes: Hindi male = hid/hie, female = hic/hia;
+     * Indian English male = end/ene, female = enc/ena.
+     * Naam me "male" likha ho to wo sabse pakka signal hai.
+     */
+    private void selectMaleVoice() {
+        maleVoiceFound = false;
+        maleVoiceName = "";
+        try {
+            if (tts == null || tts.getVoices() == null) return;
+            Voice best = null;
+            int bestScore = -1;
+            for (Voice v : tts.getVoices()) {
+                int score = maleVoiceScore(v);
+                if (score > bestScore) {
+                    bestScore = score;
+                    best = v;
+                }
+            }
+            if (best != null && bestScore >= 50) {
+                if (tts.setVoice(best) == TextToSpeech.SUCCESS) {
+                    maleVoiceFound = true;
+                    maleVoiceName = best.getName();
+                    return;
+                }
+            }
+            // Male voice nahi mili: Hindi language rakho, pitch gehri rahegi.
+            int r = tts.setLanguage(new Locale("hi", "IN"));
+            if (r == TextToSpeech.LANG_MISSING_DATA
+                    || r == TextToSpeech.LANG_NOT_SUPPORTED) {
+                tts.setLanguage(new Locale("en", "IN"));
+            }
+        } catch (Exception ignored) { }
+    }
+
+    private int maleVoiceScore(Voice v) {
+        String name = v.getName() == null ? ""
+                : v.getName().toLowerCase(Locale.ROOT);
+        String features = v.getFeatures() == null ? ""
+                : String.join(" ", v.getFeatures()).toLowerCase(Locale.ROOT);
+        String all = name + " " + features;
+        if (all.contains("female")) return -100;
+        int score = 0;
+        Locale loc = v.getLocale();
+        String lang = loc == null ? "" : loc.getLanguage();
+        String country = loc == null ? "" : loc.getCountry();
+        if ("hi".equals(lang)) score += 60;
+        else if ("en".equals(lang) && "IN".equals(country)) score += 45;
+        else if ("en".equals(lang)) score += 25;
+        else return -50; // doosri language ki male voice Hinglish bigaad degi
+        if (all.contains("male")) score += 80;
+        // Known Google male voice codes.
+        String[] maleCodes = {"-x-hid", "-x-hie", "hi-in-hid", "hi-in-hie",
+                "-x-end", "-x-ene", "en-in-end", "en-in-ene",
+                "-x-gbb", "-x-gbd", "-x-tpa", "-x-tpb", "-x-tpd",
+                "-x-iom", "-x-aub", "-x-aud"};
+        for (String code : maleCodes) {
+            if (name.contains(code)) score += 70;
+        }
+        // Known female codes ko pakka bahar rakho.
+        String[] femaleCodes = {"-x-hic", "-x-hia", "hi-in-hic", "hi-in-hia",
+                "-x-enc", "-x-ena", "en-in-enc", "en-in-ena",
+                "-x-gba", "-x-gbc", "-x-tpc", "-x-tpe", "-x-tpf"};
+        for (String code : femaleCodes) {
+            if (name.contains(code)) return -100;
+        }
+        if (name.contains("local")) score += 5; // offline voice tez khulti hai
+        if (v.isNetworkConnectionRequired()) score -= 3;
+        return score;
     }
 
     private void initTts() {
@@ -436,18 +570,8 @@ public class MainActivity extends Activity {
                 if (r == TextToSpeech.LANG_MISSING_DATA || r == TextToSpeech.LANG_NOT_SUPPORTED) {
                     tts.setLanguage(new Locale("en", "IN"));
                 }
+                selectMaleVoice();
                 applyVoicePreset();
-                try {
-                    if (tts.getVoices() != null) {
-                        for (Voice v : tts.getVoices()) {
-                            String n = v.getName().toLowerCase(Locale.ROOT);
-                            if (n.contains("male") && !n.contains("female")) {
-                                tts.setVoice(v);
-                                break;
-                            }
-                        }
-                    }
-                } catch (Exception ignored) { }
                 // Engine garam karo: pehli awaaz me der na lage (silent).
                 try {
                     Bundle silent = new Bundle();
@@ -598,21 +722,47 @@ public class MainActivity extends Activity {
         if (cmd.isEmpty()) return;
         stopSpeaking();
         addLog("You", cmd);
+        if (autoMemoryOn()) {
+            memory.addConversation("You", cmd);
+            String fact = CommandParser.autoLearnFact(cmd);
+            if (fact != null) memory.add(fact);
+        }
         String s = " " + cmd.toLowerCase(Locale.ROOT).replaceAll("[?.!,]", " ").trim() + " ";
         if (s.startsWith(" jarvis ") && s.trim().length() > 6) {
             s = " " + s.trim().substring(6).trim() + " ";
         }
 
         try {
+            // Shortcut sikhao: "jab main bolu study mode to YouTube pe lofi chalao"
+            String[] custom = CommandParser.parseCustomCommand(cmd);
+            if (custom != null) {
+                memory.saveCustomCommand(custom[0], custom[1]);
+                reply("Seekh liya, Sir. Ab jab tum \"" + custom[0]
+                        + "\" bologe, main ye karunga: " + custom[1]);
+                return;
+            }
+            if (!executingCustomCommand) {
+                String action = memory.customCommandFor(s.trim());
+                if (action != null) {
+                    executingCustomCommand = true;
+                    try {
+                        handleCommand(action);
+                    } finally {
+                        executingCustomCommand = false;
+                    }
+                    return;
+                }
+            }
+
             // Help / greeting
             if (has(s, " madad ", " help ", " kya kar sakte", " kya kya kar")) {
-                reply("Main ye kar sakta hoon, Sir: koi bhi app kholna (\"YouTube kholo\"), "
-                        + "call lagana (\"Mummy ko call karo\"), WhatsApp message taiyaar karna, "
-                        + "torch, alarm, reminder (\"kal subah 7 baje yaad dilana dawai\"), "
-                        + "yaadein (\"yaad rakho...\", \"kya yaad hai\"), "
-                        + "photo dekhna (\"ye kya hai\", \"gallery se photo\"), "
-                        + "time, date, battery, YouTube/Google search, "
-                        + "aur Gemini key ho to koi bhi sawaal ka jawab.");
+                reply("Main ye kar sakta hoon, Sir: koi bhi app kholna, "
+                        + "YouTube par gaana chalana (\"YouTube pe Tum Hi Ho chalao\"), "
+                        + "call, WhatsApp/Telegram/SMS/Instagram message taiyaar karna, "
+                        + "email likhna, torch, alarm, reminder, photo dekhna, "
+                        + "sab baatein yaad rakhna (\"kya yaad hai\", \"pichhli baatein batao\"), "
+                        + "shortcut seekhna (\"jab main bolu study mode to YouTube pe lofi chalao\"), "
+                        + "Google Search se latest jawab, aur Gemini se koi bhi sawaal.");
                 return;
             }
             String trimmed = s.trim();
@@ -638,9 +788,60 @@ public class MainActivity extends Activity {
                 return;
             }
 
-            // WhatsApp (check before call/open)
-            if (s.contains("whatsapp")) {
+            // Message channels (call/open se pehle, warna naam galat pakdega)
+            if (s.contains("telegram") && has(s, "message", "msg", "bhejo", "bolo",
+                    "kholo", "open", "@", "telegram pe", "telegram par", "telegram karo")) {
+                handleTelegram(cmd, s);
+                return;
+            }
+            if (has(s, " email", " mail", " gmail") && has(s, "message", "bhejo",
+                    "karo", "kholo", "open", "@", "subject")) {
+                handleEmail(cmd, s);
+                return;
+            }
+            if (has(s, " sms", " text message") && has(s, "message", "bhejo",
+                    "karo", "bolo")) {
+                handleSms(cmd, s);
+                return;
+            }
+            if (s.contains("instagram") && has(s, "message", "msg", "bhejo", "bolo",
+                    "kholo", "open", "@", "instagram pe", "instagram par")) {
+                handleInstagram(cmd, s);
+                return;
+            }
+            if (s.contains("whatsapp") && has(s, "message", "msg", "bhejo", "bolo",
+                    "kholo", "open", "whatsapp pe", "whatsapp par", "whatsapp karo")) {
                 handleWhatsApp(cmd, s);
+                return;
+            }
+            if (has(s, " message bhejo", " message bhej", " msg bhejo",
+                    " message karo", " message kar do")) {
+                handleGenericMessage(cmd, s);
+                return;
+            }
+
+            // YouTube gaana: "Open YouTube play Arijit Singh Tum Hi Ho song"
+            if (has(s, "wahi gaana", "wahi gana", "last song", "pichhla gaana")) {
+                String last = memory.lastUse("song");
+                if (last == null || last.isEmpty()) {
+                    reply("Abhi koi gaana yaad nahi hai, Sir. Pehle ek gaana chalao.");
+                } else {
+                    playYouTube(last);
+                }
+                return;
+            }
+            if (CommandParser.isYouTubePlayCommand(s)) {
+                String q = CommandParser.extractYouTubeQuery(cmd);
+                if (q == null || q.isEmpty()) {
+                    String last = memory.lastUse("song");
+                    if (last != null && !last.isEmpty()) {
+                        playYouTube(last);
+                    } else if (!openAppByName("youtube")) {
+                        reply("YouTube app nahi mila, Sir.");
+                    }
+                } else {
+                    playYouTube(q);
+                }
                 return;
             }
 
@@ -700,17 +901,14 @@ public class MainActivity extends Activity {
                 return;
             }
 
-            // YouTube search
-            if (s.contains("youtube") && has(s, "search", "dhundho", "dhundo", "chalao", "lagao", "pe ", "par ")) {
-                String q = extractSearchQuery(cmd, "youtube");
-                if (q != null && !q.isEmpty() && !q.equalsIgnoreCase("kholo")) {
-                    openUrl("https://www.youtube.com/results?search_query=" + enc(q),
-                            "YouTube par \"" + q + "\" search kar diya, Sir.");
-                    return;
-                }
+            // Google Search se latest jawab (sirf page kholna nahi)
+            if (googleSearchOn() && CommandParser.isSearchAnswerRequest(s)
+                    && !has(s, "google pe kholo", "google kholo")) {
+                askGeminiWithSearch(CommandParser.extractSearchAnswerQuery(cmd));
+                return;
             }
 
-            // Google search
+            // Google search page kholo
             if (has(s, "google pe", "google par", "google me", "search karo", "search kar do", "dhundho")) {
                 String q = extractSearchQuery(cmd, "google");
                 if (q == null || q.isEmpty()) q = cmd;
@@ -814,6 +1012,7 @@ public class MainActivity extends Activity {
         if (launch == null) return false;
         launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         startActivity(launch);
+        memory.recordUse("app", label);
         reply(label + " khol diya, Sir.");
         return true;
     }
@@ -925,10 +1124,62 @@ public class MainActivity extends Activity {
         String t = s.trim();
 
         if (has(s, "saari yaad mita", "saari yaadein mita", "yaadein mita", "sab yaad mita",
-                "saari yaadein bhool", "sab bhool jao", "sab kuch bhool jao")) {
-            int n = memory.clear();
-            reply(n == 0 ? "Koi yaad thi hi nahi, Sir."
-                    : "Theek hai Sir, saari " + n + " yaadein mita di.");
+                "saari yaadein bhool", "sab bhool jao", "sab kuch bhool jao",
+                "sab baatein mita", "saari baatein mita", "memory mita")) {
+            new AlertDialog.Builder(this)
+                    .setTitle("Saari yaad mita dun?")
+                    .setMessage("Yaad rakhi baatein, pichhli baat-cheet, seekhi pasand "
+                            + "aur shortcut — sab phone se mit jayega.")
+                    .setPositiveButton("Haan, mita do", (d, w) -> {
+                        memory.clearEverything();
+                        answerCache.clear();
+                        reply("Theek hai Sir, saari yaad mita di.");
+                    })
+                    .setNegativeButton("Cancel", null)
+                    .show();
+            return true;
+        }
+        if (has(s, "pichhli baatein", "pichli baatein", "hamari baatein",
+                "purani baatein", "baat-cheet batao", "baat cheet batao")) {
+            List<String> recent = memory.recentConversation(12);
+            if (recent.isEmpty()) {
+                reply("Abhi pichhli baat-cheet yaad nahi hai, Sir.");
+            } else {
+                addLog("JARVIS", "Pichhli baatein:\n" + String.join("\n", recent));
+                speak("Sir, pichhli " + recent.size()
+                        + " baatein screen par dikha di hain. Main inhe yaad rakhta hoon.");
+            }
+            return true;
+        }
+        if (has(s, "kya seekha", "kya kya seekha", "seekhi hui", "tumne kya seekha")) {
+            StringBuilder sb = new StringBuilder();
+            sb.append("Sir, mujhe ").append(memory.factCount())
+                    .append(" baatein aur ").append(memory.historyCount())
+                    .append(" baat-cheet lines yaad hain.");
+            appendLearned(sb, "song", "Pasandeeda gaane");
+            appendLearned(sb, "app", "Zyada khulne wale apps");
+            appendLearned(sb, "contact", "Zyada message/call wale contacts");
+            appendLearned(sb, "channel", "Zyada use hone wale channels");
+            List<String> customs = memory.customCommands();
+            if (!customs.isEmpty()) {
+                sb.append(" Shortcut: ").append(String.join("; ", customs)).append(".");
+            }
+            reply(sb.toString());
+            return true;
+        }
+        if (has(s, "mere shortcut", "shortcut batao", "custom command batao")) {
+            List<String> customs = memory.customCommands();
+            reply(customs.isEmpty()
+                    ? "Abhi koi shortcut nahi seekha, Sir. Bolo: jab main bolu study mode to YouTube pe lofi chalao."
+                    : "Sir, ye shortcut yaad hain: " + String.join("; ", customs));
+            return true;
+        }
+        String deleteShortcut = extractAfterPhrase(t,
+                "shortcut mita do", "shortcut hata do", "shortcut bhool jao");
+        if (deleteShortcut != null) {
+            boolean removed = memory.removeCustomCommand(deleteShortcut);
+            reply(removed ? "Shortcut mita diya, Sir: " + deleteShortcut
+                    : "Ye shortcut mila nahi, Sir: " + deleteShortcut);
             return true;
         }
         if (has(s, "kya yaad hai", "kya kya yaad", "meri yaadein",
@@ -939,8 +1190,12 @@ public class MainActivity extends Activity {
             } else {
                 StringBuilder sb = new StringBuilder();
                 sb.append("Sir, mujhe ye ").append(items.size()).append(" baatein yaad hain: ");
-                for (int i = 0; i < items.size(); i++) {
+                int show = Math.min(items.size(), 30);
+                for (int i = 0; i < show; i++) {
                     sb.append(i + 1).append(". ").append(items.get(i)).append(". ");
+                }
+                if (items.size() > show) {
+                    sb.append("Aur ").append(items.size() - show).append(" baatein bhi yaad hain.");
                 }
                 reply(sb.toString().trim());
             }
@@ -972,6 +1227,14 @@ public class MainActivity extends Activity {
             return true;
         }
         return false;
+    }
+
+    private void appendLearned(StringBuilder sb, String category, String label) {
+        List<String> top = memory.topUse(category, 3);
+        if (!top.isEmpty()) {
+            sb.append(" ").append(label).append(": ")
+                    .append(String.join(", ", top)).append(".");
+        }
     }
 
     /** Text after the first matching phrase, "" if phrase is at the end,
@@ -1275,6 +1538,7 @@ public class MainActivity extends Activity {
     private static class Contact {
         String name;
         String number;
+        String email;
     }
 
     private List<Contact> findContacts(String name) {
@@ -1335,7 +1599,10 @@ public class MainActivity extends Activity {
         }
         String[] labels = new String[contacts.size()];
         for (int i = 0; i < contacts.size(); i++) {
-            labels[i] = contacts.get(i).name + "  (" + contacts.get(i).number + ")";
+            Contact c = contacts.get(i);
+            String detail = c.number != null ? c.number
+                    : (c.email != null ? c.email : "");
+            labels[i] = c.name + "  (" + detail + ")";
         }
         new AlertDialog.Builder(this)
                 .setTitle(title)
@@ -1352,6 +1619,8 @@ public class MainActivity extends Activity {
                     .setTitle("Call confirm karo")
                     .setMessage(contact.name + " ko call lagau?\n" + contact.number)
                     .setPositiveButton("Call karo", (d, w) -> {
+                        memory.recordUse("contact", contact.name);
+                        memory.recordUse("channel", "call");
                         if (checkSelfPermission(Manifest.permission.CALL_PHONE)
                                 == PackageManager.PERMISSION_GRANTED) {
                             Intent i = new Intent(Intent.ACTION_CALL,
@@ -1375,7 +1644,8 @@ public class MainActivity extends Activity {
     }
 
     private void handleWhatsApp(String cmd, String s) {
-        String name = extractNameBefore(s, " ko whatsapp");
+        String name = CommandParser.extractRecipient(cmd, "whatsapp", "message", "msg");
+        if (name == null) name = extractNameBefore(s, " ko whatsapp");
         if (name == null) name = extractAfter(s, "whatsapp pe ");
         if (name == null) name = extractAfter(s, "whatsapp par ");
         if (name == null || cleanName(name).isEmpty()) {
@@ -1389,7 +1659,9 @@ public class MainActivity extends Activity {
             return;
         }
         final String contactName = cleanName(name);
-        String message = extractWhatsAppMessage(cmd);
+        String parsedMessage = CommandParser.extractMessage(cmd);
+        if (parsedMessage == null) parsedMessage = extractWhatsAppMessage(cmd);
+        final String message = parsedMessage;
         if (!ensureContactsPermission(cmd)) return;
         List<Contact> contacts = findContacts(contactName);
         pickContact(contacts, "Kisko WhatsApp karun?", contact -> {
@@ -1430,6 +1702,8 @@ public class MainActivity extends Activity {
     }
 
     private void openWhatsApp(Contact contact, String message) {
+        memory.recordUse("contact", contact.name);
+        memory.recordUse("channel", "whatsapp");
         String digits = contact.number.replaceAll("\\D", "");
         if (digits.length() == 10) digits = "91" + digits;
         String url = "https://wa.me/" + digits;
@@ -1449,6 +1723,460 @@ public class MainActivity extends Activity {
         }
     }
 
+    // ---------------- Telegram / Email / SMS / Instagram ----------------
+
+    private void copyToClipboard(String label, String text) {
+        try {
+            ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm != null) cm.setPrimaryClip(ClipData.newPlainText(label, text));
+        } catch (Exception ignored) { }
+    }
+
+    /** Message na mila ho to chhota input box kholo, warna seedha aage badho. */
+    private void ensureMessage(String cmd, String title,
+                               java.util.function.Consumer<String> action) {
+        String message = CommandParser.extractMessage(cmd);
+        if (message != null && !message.isEmpty()) {
+            action.accept(message);
+            return;
+        }
+        EditText inputBox = new EditText(this);
+        inputBox.setHint("Message likho");
+        new AlertDialog.Builder(this)
+                .setTitle(title)
+                .setView(inputBox)
+                .setPositiveButton("Aage badho", (d, w) -> {
+                    String text = inputBox.getText().toString().trim();
+                    if (text.isEmpty()) {
+                        reply("Message khaali hai, Sir.");
+                    } else {
+                        action.accept(text);
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void confirmAction(String title, String body, String positive,
+                               Runnable action) {
+        new AlertDialog.Builder(this)
+                .setTitle(title)
+                .setMessage(body)
+                .setPositiveButton(positive, (d, w) -> action.run())
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private boolean openPackageUrl(String url, String pkg) {
+        Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+        if (pkg != null) i.setPackage(pkg);
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try {
+            startActivity(i);
+            return true;
+        } catch (Exception e) {
+            if (pkg == null) return false;
+            try {
+                Intent fallback = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+                fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(fallback);
+                return true;
+            } catch (Exception e2) {
+                return false;
+            }
+        }
+    }
+
+    /** Yaad rakhi baaton se kisi ka Telegram username dhundho. */
+    private String learnedTelegramUsername(String name) {
+        if (name == null) return null;
+        String needle = name.toLowerCase(Locale.ROOT);
+        for (String fact : memory.list()) {
+            String lower = fact.toLowerCase(Locale.ROOT);
+            if (lower.contains(needle) && lower.contains("telegram")) {
+                String username = CommandParser.firstUsername(fact);
+                if (username != null) return username;
+            }
+        }
+        return null;
+    }
+
+    private void handleTelegram(String cmd, String s) {
+        String username = CommandParser.firstUsername(cmd);
+        String recipient = CommandParser.extractRecipient(cmd, "telegram", "message", "msg");
+        if (username == null && recipient != null) {
+            username = learnedTelegramUsername(recipient);
+        }
+        if (username == null && recipient == null) {
+            if (has(s, "kholo", "open")) {
+                if (!openAppByName("telegram")) reply("Telegram app nahi mila, Sir.");
+                return;
+            }
+            reply("Kisko Telegram message bhejun, Sir? Bolo jaise "
+                    + "\"Rahul ko Telegram pe message bhejo main kal aaunga\" "
+                    + "ya username bolo, jaise \"@mexopro ko Telegram pe message bhejo hi\".");
+            return;
+        }
+        if (username != null) {
+            final String user = username;
+            ensureMessage(cmd, "@" + user + " ko Telegram message", message ->
+                    confirmAction("Telegram message check karo",
+                            "@" + user + " ko ye message bhejna hai?\n\n\"" + message
+                                    + "\"\n\nTelegram chat khulegi, message copy ho jayega. "
+                                    + "Paste karke Send tumhe dabana hoga.",
+                            "Telegram kholo", () -> {
+                                copyToClipboard("JARVIS Telegram message", message);
+                                memory.recordUse("contact", "@" + user);
+                                memory.recordUse("channel", "telegram");
+                                boolean opened = openPackageUrl(
+                                        "https://t.me/" + user, "org.telegram.messenger");
+                                reply(opened
+                                        ? "@" + user + " ki Telegram chat khol di, Sir. "
+                                                + "Message copy hai, paste karke Send dabao."
+                                        : "Telegram nahi khula, Sir. Message copy kar diya hai.");
+                            }));
+            return;
+        }
+        if (!ensureContactsPermission(cmd)) return;
+        List<Contact> contacts = findContacts(recipient);
+        pickContact(contacts, "Kisko Telegram karun?", contact ->
+                ensureMessage(cmd, contact.name + " ko Telegram message", message ->
+                        confirmAction("Telegram message check karo",
+                                contact.name + " ko ye message bhejna hai?\n\n\"" + message
+                                        + "\"\n\nTelegram khulega, wahan contact chuno aur Send dabao.",
+                                "Telegram kholo", () -> {
+                                    copyToClipboard("JARVIS Telegram message", message);
+                                    memory.recordUse("contact", contact.name);
+                                    memory.recordUse("channel", "telegram");
+                                    Intent i = new Intent(Intent.ACTION_SEND);
+                                    i.setType("text/plain");
+                                    i.putExtra(Intent.EXTRA_TEXT, message);
+                                    i.setPackage("org.telegram.messenger");
+                                    try {
+                                        startActivity(i);
+                                        reply("Telegram khol diya, Sir. " + contact.name
+                                                + " ko chuno aur Send dabao.");
+                                    } catch (Exception e) {
+                                        boolean opened = openPackageUrl(
+                                                "https://t.me/share/url?url=&text=" + enc(message),
+                                                "org.telegram.messenger");
+                                        reply(opened
+                                                ? "Telegram share khol diya, Sir. Contact chuno aur Send dabao."
+                                                : "Telegram nahi khula, Sir. Message copy kar diya hai.");
+                                    }
+                                })));
+    }
+
+    private void handleEmail(String cmd, String s) {
+        String address = CommandParser.firstEmail(cmd);
+        String recipient = CommandParser.extractRecipient(cmd, "email", "mail", "gmail", "message", "msg");
+        String subject = CommandParser.extractSubject(cmd);
+        String body = CommandParser.extractEmailBody(cmd);
+        if (address == null && recipient == null) {
+            if (has(s, "kholo", "open")) {
+                if (!openAppByName("gmail") && !openAppByName("mail")) {
+                    reply("Gmail app nahi mila, Sir.");
+                }
+                return;
+            }
+            reply("Kisko email bhejun, Sir? Bolo jaise "
+                    + "\"Rahul ko email bhejo kal meeting hai\" ya pura email address bolo.");
+            return;
+        }
+        if (address != null) {
+            confirmEmail(address, address, subject, body, cmd);
+            return;
+        }
+        if (!ensureContactsPermission(cmd)) return;
+        List<Contact> contacts = findEmailContacts(recipient);
+        if (contacts.isEmpty()) {
+            reply(recipient + " ka email contacts me nahi mila, Sir. "
+                    + "Pura email address bol do ya type kar do.");
+            return;
+        }
+        pickContact(contacts, "Kisko email karun?", contact ->
+                confirmEmail(contact.email, contact.name, subject, body, cmd));
+    }
+
+    private void confirmEmail(String address, String displayName,
+                              String subject, String body, String originalCmd) {
+        final String finalSubject = subject == null || subject.isEmpty()
+                ? "Message from Mexo" : subject;
+        if (body == null || body.isEmpty()) {
+            EditText inputBox = new EditText(this);
+            inputBox.setHint("Email me kya likhun?");
+            new AlertDialog.Builder(this)
+                    .setTitle(displayName + " ko email")
+                    .setView(inputBox)
+                    .setPositiveButton("Gmail kholo", (d, w) -> {
+                        String text = inputBox.getText().toString().trim();
+                        if (text.isEmpty()) reply("Email khaali hai, Sir.");
+                        else openEmail(address, displayName, finalSubject, text);
+                    })
+                    .setNegativeButton("Cancel", null)
+                    .show();
+            return;
+        }
+        confirmAction("Email check karo",
+                "To: " + displayName + " <" + address + ">\n"
+                        + "Subject: " + finalSubject + "\n\n\"" + body
+                        + "\"\n\nGmail khulega, Send button tumhe dabana hoga.",
+                "Gmail kholo",
+                () -> openEmail(address, displayName, finalSubject, body));
+    }
+
+    private void openEmail(String address, String displayName,
+                           String subject, String body) {
+        memory.recordUse("contact", displayName);
+        memory.recordUse("channel", "email");
+        Intent i = new Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:" + address));
+        i.putExtra(Intent.EXTRA_EMAIL, new String[]{address});
+        i.putExtra(Intent.EXTRA_SUBJECT, subject);
+        i.putExtra(Intent.EXTRA_TEXT, body);
+        i.setPackage("com.google.android.gm");
+        try {
+            startActivity(i);
+            reply(displayName + " ke liye email taiyaar hai, Sir. Check karke Send dabao.");
+            return;
+        } catch (Exception ignored) { }
+        try {
+            Intent fallback = new Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:" + address));
+            fallback.putExtra(Intent.EXTRA_EMAIL, new String[]{address});
+            fallback.putExtra(Intent.EXTRA_SUBJECT, subject);
+            fallback.putExtra(Intent.EXTRA_TEXT, body);
+            startActivity(Intent.createChooser(fallback, "Email app chuno"));
+            reply("Email taiyaar hai, Sir. App chuno aur Send dabao.");
+        } catch (Exception e) {
+            copyToClipboard("JARVIS email", "To: " + address + "\nSubject: "
+                    + subject + "\n\n" + body);
+            reply("Email app nahi khula, Sir. Poora email copy kar diya hai.");
+        }
+    }
+
+    private void handleSms(String cmd, String s) {
+        String recipient = CommandParser.extractRecipient(cmd, "sms", "message", "msg");
+        if (recipient == null) {
+            reply("Kisko SMS bhejun, Sir? Bolo jaise \"Rahul ko SMS bhejo main kal aaunga\".");
+            return;
+        }
+        if (!ensureContactsPermission(cmd)) return;
+        List<Contact> contacts = findContacts(recipient);
+        pickContact(contacts, "Kisko SMS karun?", contact ->
+                ensureMessage(cmd, contact.name + " ko SMS", message ->
+                        confirmAction("SMS check karo",
+                                contact.name + " ko ye SMS bhejna hai?\n\n\"" + message
+                                        + "\"\n\nMessages app khulega, Send tumhe dabana hoga.",
+                                "Messages kholo", () -> {
+                                    memory.recordUse("contact", contact.name);
+                                    memory.recordUse("channel", "sms");
+                                    Intent i = new Intent(Intent.ACTION_SENDTO,
+                                            Uri.parse("smsto:" + contact.number));
+                                    i.putExtra("sms_body", message);
+                                    try {
+                                        startActivity(i);
+                                        reply(contact.name + " ke liye SMS taiyaar hai, Sir. Send dabao.");
+                                    } catch (Exception e) {
+                                        copyToClipboard("JARVIS SMS", message);
+                                        reply("Messages app nahi khula, Sir. SMS copy kar diya hai.");
+                                    }
+                                })));
+    }
+
+    private void handleInstagram(String cmd, String s) {
+        String username = CommandParser.firstUsername(cmd);
+        String recipient = CommandParser.extractRecipient(cmd, "instagram", "message", "msg");
+        if (username == null && recipient != null) {
+            username = recipient.replaceAll("\\s+", "");
+        }
+        if (username == null || username.isEmpty()) {
+            if (has(s, "kholo", "open")) {
+                if (!openAppByName("instagram")) reply("Instagram app nahi mila, Sir.");
+                return;
+            }
+            reply("Kisko Instagram message bhejun, Sir? Username bolo, jaise "
+                    + "\"@mexo.tech ko Instagram pe message bhejo hi\".");
+            return;
+        }
+        final String user = username;
+        ensureMessage(cmd, "@" + user + " ko Instagram message", message ->
+                confirmAction("Instagram message check karo",
+                        "@" + user + " ko ye message bhejna hai?\n\n\"" + message
+                                + "\"\n\nProfile khulegi, message copy ho jayega. "
+                                + "Message button se paste karke Send dabana hoga.",
+                        "Instagram kholo", () -> {
+                            copyToClipboard("JARVIS Instagram message", message);
+                            memory.recordUse("contact", "@" + user);
+                            memory.recordUse("channel", "instagram");
+                            boolean opened = openPackageUrl(
+                                    "https://www.instagram.com/" + user + "/",
+                                    "com.instagram.android");
+                            reply(opened
+                                    ? "@" + user + " ki profile khol di, Sir. Message copy hai."
+                                    : "Instagram nahi khula, Sir. Message copy kar diya hai.");
+                        }));
+    }
+
+    private void handleGenericMessage(String cmd, String s) {
+        String recipient = CommandParser.extractRecipient(cmd, "message", "msg");
+        if (recipient == null) {
+            reply("Kisko message bhejun, Sir? Naam bolo, jaise \"Rahul ko message bhejo hi\".");
+            return;
+        }
+        String[] channels = {"WhatsApp", "Telegram", "SMS", "Email"};
+        new AlertDialog.Builder(this)
+                .setTitle(recipient + " ko kahan message karun?")
+                .setItems(channels, (d, which) -> {
+                    switch (which) {
+                        case 0: handleWhatsApp(cmd, s); break;
+                        case 1: handleTelegram(cmd, s); break;
+                        case 2: handleSms(cmd, s); break;
+                        default: handleEmail(cmd, s); break;
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private List<Contact> findEmailContacts(String name) {
+        List<Contact> out = new ArrayList<>();
+        Cursor cursor = null;
+        try {
+            cursor = getContentResolver().query(
+                    ContactsContract.CommonDataKinds.Email.CONTENT_URI,
+                    new String[]{
+                            ContactsContract.CommonDataKinds.Email.DISPLAY_NAME,
+                            ContactsContract.CommonDataKinds.Email.ADDRESS},
+                    ContactsContract.CommonDataKinds.Email.DISPLAY_NAME + " LIKE ?",
+                    new String[]{"%" + name + "%"},
+                    ContactsContract.CommonDataKinds.Email.DISPLAY_NAME + " ASC");
+            if (cursor != null) {
+                while (cursor.moveToNext() && out.size() < 8) {
+                    Contact c = new Contact();
+                    c.name = cursor.getString(0);
+                    c.email = cursor.getString(1);
+                    if (c.email == null || c.email.trim().isEmpty()) continue;
+                    boolean dup = false;
+                    for (Contact o : out) {
+                        if (o.email.equalsIgnoreCase(c.email)) dup = true;
+                    }
+                    if (!dup) out.add(c);
+                }
+            }
+        } catch (Exception ignored) {
+        } finally {
+            if (cursor != null) cursor.close();
+        }
+        return out;
+    }
+
+    // ---------------- YouTube play ----------------
+
+    /**
+     * Gaana search karke pehla video seedha chalao.
+     * Video ID na mile to search results khul jayenge (fallback).
+     */
+    private void playYouTube(final String query) {
+        memory.recordUse("song", query);
+        reply("YouTube par \"" + query + "\" chala raha hoon, Sir.");
+        new Thread(() -> {
+            String videoId = fetchFirstYouTubeVideoId(query);
+            runOnUiThread(() -> {
+                stopSpeaking();
+                boolean opened;
+                if (videoId != null) {
+                    opened = openPackageUrl(
+                            "https://www.youtube.com/watch?v=" + videoId + "&autoplay=1",
+                            "com.google.android.youtube");
+                } else {
+                    opened = openPackageUrl(
+                            "https://www.youtube.com/results?search_query=" + enc(query),
+                            "com.google.android.youtube");
+                }
+                String note = opened
+                        ? (videoId != null
+                                ? "Gaana chala diya, Sir: " + query
+                                : "YouTube search khol diya, Sir. Pehle video par tap karo.")
+                        : "YouTube nahi khula, Sir.";
+                addLog("JARVIS", note);
+                if (autoMemoryOn()) memory.addConversation("JARVIS", note);
+            });
+        }).start();
+    }
+
+    private String fetchFirstYouTubeVideoId(String query) {
+        HttpURLConnection conn = null;
+        try {
+            URL url = new URL("https://www.youtube.com/results?search_query="
+                    + URLEncoder.encode(query, "UTF-8") + "&hl=en-IN&gl=IN");
+            conn = (HttpURLConnection) url.openConnection();
+            conn.setConnectTimeout(8000);
+            conn.setReadTimeout(12000);
+            conn.setRequestProperty("User-Agent",
+                    "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 "
+                            + "(KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36");
+            conn.setRequestProperty("Accept-Language", "en-IN,en;q=0.9,hi;q=0.8");
+            int code = conn.getResponseCode();
+            if (code < 200 || code >= 300) return null;
+            StringBuilder body = new StringBuilder();
+            try (BufferedReader br = new BufferedReader(new InputStreamReader(
+                    conn.getInputStream(), StandardCharsets.UTF_8))) {
+                char[] buf = new char[8192];
+                int read;
+                while ((read = br.read(buf)) > 0 && body.length() < 2_000_000) {
+                    body.append(buf, 0, read);
+                    Matcher early = Pattern.compile(
+                            "\"videoId\":\"([A-Za-z0-9_-]{11})\"").matcher(body);
+                    if (early.find()) return early.group(1);
+                }
+            }
+            Matcher m = Pattern.compile(
+                    "\"videoId\":\"([A-Za-z0-9_-]{11})\"").matcher(body);
+            return m.find() ? m.group(1) : null;
+        } catch (Exception e) {
+            return null;
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    // ---------------- Google Search jawab ----------------
+
+    private void askGeminiWithSearch(String question) {
+        String key = store.getApiKey();
+        if (key == null || key.isEmpty()) {
+            openUrl("https://www.google.com/search?q=" + enc(question),
+                    "Gemini key nahi hai, Sir, isliye Google search khol diya: " + question);
+            return;
+        }
+        setHudState(HudRingView.State.THINKING);
+        addLog("JARVIS", "Google Search karke latest jawab la raha hoon, Sir...");
+        final long startMs = System.currentTimeMillis();
+        GeminiClient.askWithSearch(this, key, question,
+                memory.contextForPrompt(question), new GeminiClient.Callback() {
+                    @Override public void onResult(String text) {
+                        runOnUiThread(() -> {
+                            String answer = text == null ? "" : text.trim();
+                            String spoken = answer;
+                            int sourcesAt = answer.indexOf("\n\nSources:");
+                            if (sourcesAt >= 0) spoken = answer.substring(0, sourcesAt).trim();
+                            double secs = (System.currentTimeMillis() - startMs) / 1000.0;
+                            addLog("JARVIS", answer + String.format(Locale.ROOT,
+                                    "  [Google Search, %.1fs]", secs));
+                            if (autoMemoryOn()) memory.addConversation("JARVIS", spoken);
+                            speak(spoken);
+                            if (!ttsReady) setHudState(HudRingView.State.IDLE);
+                        });
+                    }
+
+                    @Override public void onError(String message) {
+                        runOnUiThread(() -> {
+                            setHudState(HudRingView.State.IDLE);
+                            reply("Search jawab nahi aaya, Sir. " + message);
+                        });
+                    }
+                });
+    }
+
     // ---------------- Gemini ----------------
 
     private void askGemini(String question) {
@@ -1459,9 +2187,9 @@ public class MainActivity extends Activity {
                     + "alarm jaise kaam bina key ke chalenge.");
             return;
         }
-        final String memCtx = memory.contextForPrompt();
+        final String memCtx = memory.contextForPrompt(question);
         final String cacheKey = question.trim().toLowerCase(Locale.ROOT)
-                + "|" + memCtx.hashCode();
+                + "|" + memory.list().hashCode();
         String cached = answerCache.get(cacheKey);
         if (cached != null) {
             addLog("JARVIS", cached + "  [cache, turant]");
@@ -1492,6 +2220,9 @@ public class MainActivity extends Activity {
                     @Override public void onDone(String fullText) {
                         runOnUiThread(() -> {
                             if (fullText != null && !fullText.trim().isEmpty()) {
+                                if (autoMemoryOn()) {
+                                    memory.addConversation("JARVIS", fullText.trim());
+                                }
                                 if (answerCache.size() >= 20) {
                                     answerCache.remove(
                                             answerCache.keySet().iterator().next());

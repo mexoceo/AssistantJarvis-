@@ -1,15 +1,16 @@
 # Mexo JARVIS
 
 Mexo ka personal JARVIS assistant — **phone ke liye bhi, PC ke liye bhi.**
-Hinglish samajhta hai, gehri awaaz me bolta hai, sab kuch free hai.
+Hinglish samajhta hai, gehri **male** awaaz me bolta hai, sab kuch free hai.
 
 ## Phone (Android app)
 
 - Bada mic button dabao aur bolo, ya neeche type karo.
-- Commands: koi bhi app naam se kholo (`YouTube kholo`), call lagao
-  (`Mummy ko call karo` — pehle confirm karega), WhatsApp message taiyaar karo
-  (Send tumhe dabana hoga), torch, alarm/reminder, time, date, battery,
-  YouTube/Google search, volume.
+- Commands: koi bhi app naam se kholo, YouTube par gaana chalao
+  (`Open YouTube play Arijit Singh Tum Hi Ho song`), call lagao,
+  WhatsApp/Telegram/SMS/Instagram message aur email taiyaar karo
+  (final Send tumhe dabana hoga), torch, alarm/reminder, time, date,
+  battery, Google Search se latest jawab, volume.
 - Koi bhi sawaal: **Settings** me apni free Gemini API key dalo
   (key phone me encrypted save hoti hai, kahin bheji nahi jati).
   Free key: aistudio.google.com/apikey
@@ -22,6 +23,42 @@ Hinglish samajhta hai, gehri awaaz me bolta hai, sab kuch free hai.
 - Voice mode: `pip install -r pc/requirements.txt` phir `python pc/jarvis_pc.py --voice`
 - HUD window: `python pc/jarvis_pc.py --hud`
 - Poori guide: `pc/README.md`
+
+## v3.0 me naya — Male voice, message/email, gaana, permanent yaad, Google Search
+
+Phone:
+- **Male voice pakki:** teeno preset male hain (Male Deep default,
+  Male Jarvis, Male Normal). App phone ki male Hindi / Indian-English
+  voice khud chunta hai; male voice data na ho to Settings me
+  "Male voice data install/check" button hai.
+- **Message sab jagah:** `Rahul ko WhatsApp message bhejo main kal aaunga`,
+  `Rahul ko Telegram pe message bhejo hi`,
+  `@mexopro ko Telegram pe message bhejo hi`,
+  `Rahul ko SMS bhejo hi`, `@mexo.tech ko Instagram pe message bhejo hi`,
+  aur sirf `Rahul ko message bhejo hi` bolo to channel chunne ko puchega.
+- **Email:** `Rahul ko email bhejo kal meeting hai` (contacts se email
+  dhundhega) ya `rahul@gmail.com ko mail karo subject Homework message
+  kal submit karna`. Gmail me pura email taiyaar khulega.
+- **YouTube gaana seedha chalega:** `Open YouTube play Arijit Singh
+  Tum Hi Ho song` — pehla video khul kar play hoga. `Wahi gaana dobara
+  chalao` bhi chalega.
+- **Baatein yaad, bhoolta nahi:** saari baat-cheet aur seekhi baatein
+  (pasand, naam, college, Telegram username waghera) phone me hi save
+  hoti hain. `Kya yaad hai`, `pichhli baatein batao`, `tumne kya seekha`
+  bolo. Settings me band bhi kar sakte ho; `saari yaadein mita do` se
+  sab mit jayega. API key/password/OTP memory me save nahi hote.
+- **Khud seekhta hai (self-upgrade):** kaunsi app, gaana, contact aur
+  channel zyada use hota hai, ye seekh kar jawab aur sujhaav behtar
+  karta hai. Apna shortcut bhi sikha sakte ho:
+  `jab main bolu study mode to YouTube pe lofi chalao`, phir sirf
+  `study mode` bolo. `Mere shortcut batao` se list milegi.
+  Sach ye hai: app apna code khud badal kar naya version install nahi
+  kar sakta — naye feature wala update alag se aayega, lekin seekhna
+  aur yaad rakhna app ke andar khud hota rahega.
+- **Google Search jawab:** `Google search karke batao aaj ka score`
+  ya latest/news/price/weather wala sawaal — Gemini Google Search
+  karke latest jawab bolega, sources screen par dikhenge.
+  `Google pe ... search karo` bolne par search page khulega.
 
 ## v2.1 me naya — Fast communication + Ultron-style voice
 
@@ -66,8 +103,10 @@ PC:
 - Screen off par "Jarvis" bolne se abhi nahi jaagta — mic button dabana hoga.
   Ye jaan-bujh kar v1 me nahi dala, kyunki aadha-adhura wake word battery
   khata hai aur galat time par jaagta hai. Pakka wala agle version me aayega.
-- WhatsApp message JARVIS taiyaar karke chat khol deta hai, Send tum dabate ho.
-  Auto-send se number ban hone ka risk hota hai, isliye aisa rakha hai.
+- WhatsApp/Telegram/SMS/Instagram/email: JARVIS sahi chat/app me message
+  taiyaar karke khol deta hai, final Send tum dabate ho. Ye apps doosri
+  app ko chup-chaap auto-send nahi karne dete; zabardasti auto-send se
+  account ban/lock ka risk hota hai, isliye aisa rakha hai.
 - Sawaal-jawab ke liye internet + free Gemini key chahiye.
   Bina key ke saare local commands (app, call, torch, alarm...) chalte hain.
 - v1.1: Gemini model band ho jaye to app khud live models list se naya

@@ -16,8 +16,11 @@ import java.net.URL;
 import java.net.URLEncoder;
 import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.List;
+import java.util.Locale;
 
 /** Minimal Gemini API client (free tier). Key is supplied by the user in Settings.
  *
@@ -113,6 +116,21 @@ public class GeminiClient {
         final boolean fast = isFastMode(ctx);
         runWithSelfHeal(ctx, apiKey,
                 model -> callModel(apiKey, model, textParts(question), memoryContext, fast),
+                cb);
+    }
+
+    /**
+     * Google Search grounding: latest/news/score/price jaise sawaalon ke liye
+     * Gemini khud Google Search karke jawab deta hai. Result ke end me
+     * "Sources:" block judta hai (screen par dikhane ke liye, bolne ke liye nahi).
+     * Search tool fail ho to normal jawab par girta hai, app rukta nahi.
+     */
+    public static void askWithSearch(final Context ctx, final String apiKey,
+                                     final String question,
+                                     final String memoryContext,
+                                     final Callback cb) {
+        runWithSelfHeal(ctx, apiKey,
+                model -> callModelSearch(apiKey, model, question, memoryContext),
                 cb);
     }
 
@@ -463,10 +481,26 @@ public class GeminiClient {
     private static JSONObject buildBody(JSONArray parts, String memoryContext,
                                         boolean fast, boolean withThinking)
             throws Exception {
+        return buildBody(parts, memoryContext, fast, withThinking, null);
+    }
+
+    /** @param searchToolField null = no search; warna "google_search" jaisa tool naam. */
+    private static JSONObject buildBody(JSONArray parts, String memoryContext,
+                                        boolean fast, boolean withThinking,
+                                        String searchToolField)
+            throws Exception {
         // Chhota prompt = tez pehla shabd.
-        String system = "You are JARVIS. Reply in 1-3 short lines, bolne layak. "
+        String today = new SimpleDateFormat("EEEE, d MMMM yyyy", Locale.ENGLISH)
+                .format(new Date());
+        String system = "You are JARVIS. Aaj ki date: " + today + ". "
+                + "Reply in 1-3 short lines, bolne layak. "
                 + "Hinglish sawaal par simple Hinglish, English par English. "
                 + "Detail sirf jab manga jaye. Galat andaza mat lagao.";
+        if (searchToolField != null) {
+            system += " Latest jaankari ke liye search ka use karo aur jawab me "
+                    + "date/time saaf batao. Source ka naam bol sakte ho, "
+                    + "lambi URL mat bolo.";
+        }
         if (memoryContext != null && !memoryContext.trim().isEmpty()) {
             system += "\n\n" + memoryContext.trim();
         }
@@ -478,8 +512,13 @@ public class GeminiClient {
         content.put("role", "user");
         content.put("parts", parts);
         body.put("contents", new JSONArray().put(content));
+        if (searchToolField != null) {
+            JSONObject tool = new JSONObject();
+            tool.put(searchToolField, new JSONObject());
+            body.put("tools", new JSONArray().put(tool));
+        }
         JSONObject gen = new JSONObject();
-        gen.put("maxOutputTokens", fast ? 220 : 700);
+        gen.put("maxOutputTokens", searchToolField != null ? 520 : (fast ? 220 : 700));
         gen.put("temperature", 0.6);
         if (fast && withThinking) {
             // Sochne ka time minimum: seedha jawab.
@@ -504,6 +543,86 @@ public class GeminiClient {
             if (p != null) out.append(p.optString("text", ""));
         }
         return out.toString();
+    }
+
+    /** Grounding sources ko chhote "Sources:" block me badlo. */
+    private static String extractSources(JSONObject root) {
+        try {
+            JSONArray candidates = root.optJSONArray("candidates");
+            if (candidates == null || candidates.length() == 0) return "";
+            JSONObject meta = candidates.optJSONObject(0)
+                    .optJSONObject("groundingMetadata");
+            if (meta == null) return "";
+            JSONArray chunks = meta.optJSONArray("groundingChunks");
+            if (chunks == null || chunks.length() == 0) return "";
+            StringBuilder sb = new StringBuilder("\n\nSources:");
+            int added = 0;
+            for (int i = 0; i < chunks.length() && added < 3; i++) {
+                JSONObject web = chunks.optJSONObject(i) == null ? null
+                        : chunks.optJSONObject(i).optJSONObject("web");
+                if (web == null) continue;
+                String uri = web.optString("uri", "").trim();
+                String title = web.optString("title", "").trim();
+                if (uri.isEmpty()) continue;
+                sb.append("\n- ");
+                if (!title.isEmpty()) sb.append(title).append(": ");
+                sb.append(uri);
+                added++;
+            }
+            return added == 0 ? "" : sb.toString();
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    /**
+     * Search-grounded call. REST field naam ke dono roop try hote hain
+     * (google_search, phir googleSearch); dono fail hon to normal jawab,
+     * taaki sawaal kabhi bina jawab ke na rahe.
+     */
+    private static String callModelSearch(String apiKey, String model,
+                                          String question, String memoryContext)
+            throws Exception {
+        String[] fields = {"google_search", "googleSearch"};
+        GeminiException last = null;
+        for (String field : fields) {
+            try {
+                URL url = new URL(BASE + "/models/" + model + ":generateContent");
+                HttpURLConnection conn = open(url);
+                conn.setRequestMethod("POST");
+                conn.setConnectTimeout(10000);
+                conn.setReadTimeout(60000);
+                conn.setDoOutput(true);
+                conn.setRequestProperty("Content-Type", "application/json");
+                conn.setRequestProperty("x-goog-api-key", apiKey);
+                try (OutputStream os = conn.getOutputStream()) {
+                    os.write(buildBody(textParts(question), memoryContext,
+                            false, false, field).toString()
+                            .getBytes(StandardCharsets.UTF_8));
+                }
+                int code = conn.getResponseCode();
+                String response = readBody(conn, code);
+                if (code < 200 || code >= 300) throw httpError(code);
+                JSONObject root = new JSONObject(response);
+                String text = extractText(root);
+                if (text == null || text.trim().isEmpty()) {
+                    throw new GeminiException(0,
+                            "Search se jawab nahi aaya, Sir. Dobara try karo.");
+                }
+                return text.trim() + extractSources(root);
+            } catch (GeminiException e) {
+                if (e.code == 404) throw e; // model retired: self-heal chalega
+                last = e;
+                if (e.code != 400) break;
+            }
+        }
+        // Search tool is key/model par nahi chala: normal jawab de do.
+        try {
+            return callModel(apiKey, model, textParts(question), memoryContext, false);
+        } catch (Exception e) {
+            if (last != null) throw last;
+            throw e;
+        }
     }
 
     private static String callModel(String apiKey, String model, JSONArray parts,
