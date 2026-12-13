@@ -18,11 +18,14 @@ alag hai.
    pip install -r requirements.txt
    ```
    Ya ek saath setup ke liye: `python setup.py`
-3. Apni **Gemini API key** dalo — `config/api_keys.json` file kholo aur
-   `"gemini_api_key": ""` ke beech me apni free key paste karo
-   (aistudio.google.com/apikey se free milti hai). Key sirf tumhare PC par
-   rehti hai, kahin bheji nahi jati.
-4. Chalao:
+3. Chalao — pehli baar app khulte hi Love bolegi key dalne ko. Wahi screen
+   par apni **Gemini API key** paste karke INITIALISE dabao (free key
+   aistudio.google.com/apikey se milti hai). Baad me key badalni ho to
+   upar ⚙ drawer me **🔑 API KEY SETTINGS** button hai — wahan nayi key
+   dalke SAVE KEY dabao, bina restart kiye nayi key chal jayegi.
+   ElevenLabs key bhi wahi optional hai. Key sirf tumhare PC par rehti
+   hai, screen par dots me dikhti hai, kahin bheji nahi jati.
+4. Chalane ka command:
    ```
    python main.py
    ```

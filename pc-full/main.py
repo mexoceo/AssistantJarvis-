@@ -2910,6 +2910,19 @@ def main():
     def runner():
         ui.wait_for_api_key()
         jarvis = JarvisLive(ui)
+
+        def _on_api_key_change():
+            # Nayi key save hui — purana session band, fresh client nayi key se
+            # apne aap reconnect hoga. Restart ki zaroorat nahi.
+            loop = getattr(jarvis, "_loop", None)
+            session = getattr(jarvis, "session", None)
+            jarvis._conn_delay = 0.0
+            if loop and session:
+                try:
+                    asyncio.run_coroutine_threadsafe(session.close(), loop)
+                except Exception:
+                    pass
+        ui.on_api_key_change = _on_api_key_change
         try:
             asyncio.run(jarvis.run())
         except KeyboardInterrupt:

@@ -1407,7 +1407,8 @@ class SetupOverlay(QWidget):
             return w
 
         layout.addWidget(_lbl("◈  INITIALISATION REQUIRED", 13, True))
-        layout.addWidget(_lbl("Configure J.A.R.V.I.S. before first boot.", 9, color=C.PRI_DIM))
+        layout.addWidget(_lbl("Mexo, pehle apni Gemini API key Settings me dal do.", 10, True, color=C.ACC2))
+        layout.addWidget(_lbl("Love yahin hai — key dalte hi baat shuru ho jayegi.", 9, color=C.PRI_DIM))
         layout.addSpacing(6)
 
         sep = QFrame(); sep.setFrameShape(QFrame.Shape.HLine)
@@ -1428,7 +1429,24 @@ class SetupOverlay(QWidget):
             }}
             QLineEdit:focus {{ border: 1px solid {C.PRI}; }}
         """)
-        layout.addWidget(self._key_input)
+        _key_row = QHBoxLayout(); _key_row.setSpacing(6)
+        _key_row.addWidget(self._key_input)
+        self._show_btn = QPushButton("Show")
+        self._show_btn.setFixedHeight(32)
+        self._show_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._show_btn.clicked.connect(lambda: _toggle_echo(self._key_input, self._show_btn))
+        _key_row.addWidget(self._show_btn)
+        layout.addLayout(_key_row)
+        layout.addSpacing(6)
+        layout.addWidget(_lbl("ELEVENLABS API KEY (optional, khaali chalega)", 8, color=C.TEXT_DIM,
+                               align=Qt.AlignmentFlag.AlignLeft))
+        self._eleven_input = QLineEdit()
+        self._eleven_input.setEchoMode(QLineEdit.EchoMode.Password)
+        self._eleven_input.setPlaceholderText("optional")
+        self._eleven_input.setFont(QFont("Courier New", 10))
+        self._eleven_input.setFixedHeight(32)
+        self._eleven_input.setStyleSheet(self._key_input.styleSheet())
+        layout.addWidget(self._eleven_input)
         layout.addSpacing(12)
 
         sep2 = QFrame(); sep2.setFrameShape(QFrame.Shape.HLine)
@@ -1501,6 +1519,121 @@ class SetupOverlay(QWidget):
             )
             return
         self.done.emit(key, self._sel_os)
+
+
+def _toggle_echo(edit, btn):
+    if edit.echoMode() == QLineEdit.EchoMode.Password:
+        edit.setEchoMode(QLineEdit.EchoMode.Normal); btn.setText("Hide")
+    else:
+        edit.setEchoMode(QLineEdit.EchoMode.Password); btn.setText("Show")
+
+
+class ApiKeySettingsOverlay(QWidget):
+    """Settings panel — Gemini/ElevenLabs key app ke andar se dalna.
+
+    Key screen par pura kabhi nahi dikhta: field dots me, status me sirf
+    aakhri 4 akshar mask karke. Save par config update, baaki settings safe.
+    """
+    saved = pyqtSignal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setStyleSheet(f"""
+            ApiKeySettingsOverlay {{
+                background: rgba(0, 6, 10, 245);
+                border: 1px solid {C.BORDER_B};
+                border-radius: 6px;
+            }}
+        """)
+        from core import api_settings as _api
+        self._api = _api
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(26, 20, 26, 20)
+        layout.setSpacing(8)
+
+        def _lbl(txt, size=9, bold=False, color=C.PRI, align=Qt.AlignmentFlag.AlignCenter):
+            w = QLabel(txt); w.setAlignment(align); w.setWordWrap(True)
+            w.setFont(QFont("Courier New", size, QFont.Weight.Bold if bold else QFont.Weight.Normal))
+            w.setStyleSheet(f"color: {color}; background: transparent;")
+            return w
+
+        def _field(placeholder):
+            e = QLineEdit(); e.setEchoMode(QLineEdit.EchoMode.Password)
+            e.setPlaceholderText(placeholder); e.setFont(QFont("Courier New", 10))
+            e.setFixedHeight(32)
+            e.setStyleSheet(f"""
+                QLineEdit {{ background: #000d12; color: {C.TEXT};
+                    border: 1px solid {C.BORDER}; border-radius: 3px; padding: 4px 8px; }}
+                QLineEdit:focus {{ border: 1px solid {C.PRI}; }}""")
+            return e
+
+        layout.addWidget(_lbl("⚙  API KEY SETTINGS", 13, True))
+        self._status = _lbl("", 9, color=C.ACC2)
+        layout.addWidget(self._status)
+        layout.addSpacing(4)
+
+        layout.addWidget(_lbl("GEMINI API KEY", 8, color=C.TEXT_DIM, align=Qt.AlignmentFlag.AlignLeft))
+        self._gemini = _field("nayi key dalo (purani badalne ke liye)")
+        row = QHBoxLayout(); row.setSpacing(6); row.addWidget(self._gemini)
+        show1 = QPushButton("Show"); show1.setFixedHeight(32)
+        show1.setCursor(Qt.CursorShape.PointingHandCursor)
+        show1.clicked.connect(lambda: _toggle_echo(self._gemini, show1))
+        row.addWidget(show1); layout.addLayout(row)
+
+        layout.addWidget(_lbl("ELEVENLABS API KEY (optional)", 8, color=C.TEXT_DIM, align=Qt.AlignmentFlag.AlignLeft))
+        self._eleven = _field("optional — khaali chalega")
+        row2 = QHBoxLayout(); row2.setSpacing(6); row2.addWidget(self._eleven)
+        show2 = QPushButton("Show"); show2.setFixedHeight(32)
+        show2.setCursor(Qt.CursorShape.PointingHandCursor)
+        show2.clicked.connect(lambda: _toggle_echo(self._eleven, show2))
+        row2.addWidget(show2); layout.addLayout(row2)
+
+        self._msg = _lbl("", 9, color=C.ACC2)
+        layout.addWidget(self._msg)
+
+        btn_row = QHBoxLayout(); btn_row.setSpacing(6)
+        save_btn = QPushButton("▸  SAVE KEY")
+        save_btn.setFont(QFont("Courier New", 10, QFont.Weight.Bold)); save_btn.setFixedHeight(36)
+        save_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        save_btn.setStyleSheet(f"""
+            QPushButton {{ background: transparent; color: {C.PRI};
+                border: 1px solid {C.PRI_DIM}; border-radius: 3px; }}
+            QPushButton:hover {{ background: {C.PRI_GHO}; border: 1px solid {C.PRI}; }}""")
+        save_btn.clicked.connect(self._save)
+        close_btn = QPushButton("BAND KARO")
+        close_btn.setFixedHeight(36); close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        close_btn.clicked.connect(self.hide)
+        btn_row.addWidget(save_btn); btn_row.addWidget(close_btn)
+        layout.addLayout(btn_row)
+        self._refresh_status()
+
+    def _refresh_status(self):
+        st = self._api.key_status()
+        if st["gemini_set"]:
+            self._status.setText(f"Key lagi hai {st['gemini_mask']} — badalni ho to nayi dalo")
+        else:
+            self._status.setText("Key nahi hai — Mexo, pehle apni Gemini API key dal do")
+
+    def _save(self):
+        gemini = self._gemini.text().strip()
+        eleven = self._eleven.text().strip()
+        if gemini:
+            err = self._api.validate_gemini_key(gemini)
+            if err:
+                self._msg.setText(err); return
+        try:
+            self._api.save_api_keys(
+                gemini_key=gemini if gemini else None,
+                elevenlabs_key=eleven if eleven else None,
+            )
+        except Exception:
+            self._msg.setText("Save nahi ho paya, Mexo. Dobara try karo."); return
+        self._gemini.clear(); self._eleven.clear()
+        self._refresh_status()
+        self._msg.setText("Key save ho gayi, Mexo. Bina restart kiye kaam shuru.")
+        self.saved.emit()
+
 
 
 class HueWheel(QWidget):
@@ -3033,6 +3166,7 @@ class MainWindow(QMainWindow):
         )
 
         self.on_text_command   = None
+        self.on_api_key_change = None
         self.on_remote_clicked = None   # callable: () -> (url, key) | None
         self.on_interrupt      = None   # callable: () -> None — stop JARVIS mid-speech
         self.on_voice_change   = None   # callable: () -> None — rebuild session with new voice
@@ -4086,6 +4220,14 @@ class MainWindow(QMainWindow):
         settings_btn.setStyleSheet(_BTN_STYLE_DIM)
         settings_btn.clicked.connect(self._open_plugin_settings)
         lay.addWidget(settings_btn)
+
+        api_btn = QPushButton("🔑  API KEY SETTINGS")
+        api_btn.setFixedHeight(26)
+        api_btn.setFont(QFont("Courier New", 7))
+        api_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        api_btn.setStyleSheet(_BTN_STYLE_DIM)
+        api_btn.clicked.connect(self._open_api_settings)
+        lay.addWidget(api_btn)
 
         w.adjustSize()
         return w
@@ -5287,6 +5429,24 @@ class MainWindow(QMainWindow):
             except Exception:
                 pass
 
+    def _open_api_settings(self):
+        cw = self.centralWidget()
+        ov = ApiKeySettingsOverlay(cw)
+        ow, oh = 480, 420
+        ov.setGeometry((cw.width() - ow) // 2, (cw.height() - oh) // 2, ow, oh)
+        ov.saved.connect(self._on_api_keys_saved)
+        ov.show(); ov.raise_()
+        self._api_overlay = ov
+
+    def _on_api_keys_saved(self):
+        self._ready = self._check_config()
+        self._log.append_log("SYS: API key save ho gayi. Nayi key se connect ho raha hai.")
+        if self.on_api_key_change:
+            try:
+                self.on_api_key_change()
+            except Exception:
+                pass
+
     def _check_config(self) -> bool:
         if not API_FILE.exists(): return False
         try:
@@ -5312,6 +5472,13 @@ class MainWindow(QMainWindow):
         os.makedirs(CONFIG_DIR, exist_ok=True)
         _cfg = _read_full_config()
         _cfg.update({"gemini_api_key": key, "os_system": os_name})
+        _eleven = ""
+        try:
+            _eleven = self._overlay._eleven_input.text().strip()
+        except Exception:
+            pass
+        if _eleven:
+            _cfg["elevenlabs_api_key"] = _eleven
         _cfg.setdefault("character", "female")
         _cfg.setdefault("female_name", "Love")
         _cfg.setdefault("voice_choice", "love_female")
@@ -5388,6 +5555,14 @@ class JarvisUI:
     @on_voice_change.setter
     def on_voice_change(self, cb):
         self._win.on_voice_change = cb
+
+    @property
+    def on_api_key_change(self):
+        return self._win.on_api_key_change
+
+    @on_api_key_change.setter
+    def on_api_key_change(self, cb):
+        self._win.on_api_key_change = cb
 
     @property
     def on_audio_device_change(self):
