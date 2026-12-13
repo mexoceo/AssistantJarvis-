@@ -31,6 +31,9 @@ Hinglish samajhta hai, gehri awaaz me bolta hai, sab kuch free hai.
   Auto-send se number ban hone ka risk hota hai, isliye aisa rakha hai.
 - Sawaal-jawab ke liye internet + free Gemini key chahiye.
   Bina key ke saare local commands (app, call, torch, alarm...) chalte hain.
+- v1.1: Gemini model band ho jaye to app khud live models list se naya
+  flash model dhundh ke use kar leta hai (phone + PC dono) — 404 wala
+  error dobara nahi aayega.
 - PC band/restart/sleep/lock hamesha pehle poochh kar hota hai.
 
 ## Safety

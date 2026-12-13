@@ -901,7 +901,7 @@ public class MainActivity extends Activity {
             return;
         }
         setStatus("Soch raha hoon...");
-        GeminiClient.ask(key, question, new GeminiClient.Callback() {
+        GeminiClient.ask(this, key, question, new GeminiClient.Callback() {
             @Override public void onResult(String text) {
                 runOnUiThread(() -> {
                     setStatus("Online - Gemini connected");

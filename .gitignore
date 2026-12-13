@@ -1,6 +1,8 @@
 # Secrets — kabhi commit mat karo
 pc/config.json
 config.json
+pc/.jarvis_model.json
+.jarvis_model.json
 *.keystore
 
 # Build output

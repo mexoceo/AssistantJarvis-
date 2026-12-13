@@ -78,6 +78,72 @@ def load_api_key() -> str:
     return ""
 
 
+DEFAULT_MODEL = "gemini-3.8-flash"
+MODEL_CACHE = HERE / ".jarvis_model.json"
+API_BASE = "https://generativelanguage.googleapis.com/v1beta"
+
+
+def _cached_model() -> str:
+    try:
+        return str(json.loads(MODEL_CACHE.read_text(encoding="utf-8"))
+                   .get("model", "")).strip()
+    except Exception:
+        return ""
+
+
+def _save_model(model: str) -> None:
+    try:
+        MODEL_CACHE.write_text(json.dumps({"model": model}), encoding="utf-8")
+    except Exception:
+        pass
+
+
+def _version_of(name: str):
+    nums = []
+    for part in re.split(r"[^0-9.]+", name):
+        if part and part[0].isdigit():
+            nums = [int(x) for x in part.strip(".").split(".") if x.isdigit()]
+            break
+    return tuple(nums) or (0,)
+
+
+def pick_flash_models(models) -> list:
+    """Models list se generateContent wale flash model, naya version pehle."""
+    out = []
+    for m in models or []:
+        name = str(m.get("name", ""))
+        if name.startswith("models/"):
+            name = name[len("models/"):]
+        lower = name.lower()
+        if "flash" not in lower:
+            continue
+        if any(x in lower for x in ("image", "tts", "audio", "live", "embedding")):
+            continue
+        if "generateContent" not in (m.get("supportedGenerationMethods") or []):
+            continue
+        if name not in out:
+            out.append(name)
+
+    def rank(name: str):
+        lower = name.lower()
+        variant = (2 if "lite" in lower else 0) + \
+                  (1 if ("preview" in lower or "exp" in lower) else 0)
+        version = _version_of(name)
+        padded = version + (0,) * (4 - len(version))
+        return (tuple(-v for v in padded), variant)
+
+    return sorted(out, key=rank)
+
+
+def discover_flash_models(key: str) -> list:
+    """Live models list fetch karke available flash models lao."""
+    url = f"{API_BASE}/models?key={urllib.parse.quote(key)}&pageSize=100"
+    req = urllib.request.Request(url, headers={"x-goog-api-key": key})
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+    return pick_flash_models(data.get("models", []))
+
+
 def ask_gemini(question: str) -> str:
     key = load_api_key()
     if not key:
@@ -93,10 +159,9 @@ def ask_gemini(question: str) -> str:
         "systemInstruction": {"parts": [{"text": system}]},
         "contents": [{"role": "user", "parts": [{"text": question}]}],
     }).encode("utf-8")
-    last_error = "Network error"
-    for model in ("gemini-2.5-flash", "gemini-2.0-flash"):
-        url = (f"https://generativelanguage.googleapis.com/v1beta/models/"
-               f"{model}:generateContent")
+    def call(model: str):
+        """(text, http_code) — text mile to jawab, warna code se faisla."""
+        url = f"{API_BASE}/models/{model}:generateContent"
         req = urllib.request.Request(url, data=body, method="POST", headers={
             "Content-Type": "application/json",
             "x-goog-api-key": key,
@@ -106,22 +171,53 @@ def ask_gemini(question: str) -> str:
                 data = json.loads(resp.read().decode("utf-8"))
             parts = (data.get("candidates", [{}])[0]
                      .get("content", {}).get("parts", []))
-            text = "".join(p.get("text", "") for p in parts).strip()
-            if text:
-                return text
-            last_error = "Gemini se khaali jawab aaya."
+            return "".join(x.get("text", "") for x in parts).strip(), 200
         except urllib.error.HTTPError as e:
-            if e.code in (400, 403):
-                return "API key galat hai ya band hai, Sir. config.json me sahi key dalo."
-            if e.code == 429:
-                return "Free limit khatam ho gayi hai, Sir. Thodi der baad try karo."
-            last_error = f"Gemini error {e.code}"
-            if e.code != 404:
-                break
-        except Exception as e:
-            last_error = f"Network dikkat: {e}"
-            break
-    return f"Jawab nahi aaya, Sir. {last_error}"
+            return "", e.code
+        except Exception:
+            return "", 0
+
+    def friendly(code: int) -> str:
+        if code in (400, 403):
+            return "API key galat hai ya band hai, Sir. config.json me sahi key dalo."
+        if code == 429:
+            return "Free limit khatam ho gayi hai, Sir. Thodi der baad try karo."
+        if code >= 500:
+            return "Gemini server abhi busy hai, Sir. Thodi der baad try karo."
+        if code == 0:
+            return "Network dikkat hai, Sir. Internet check karke dobara try karo."
+        return f"Gemini se jawab nahi aaya, Sir (error {code}). Dobara try karo."
+
+    # Pehle cached/default model; 404 aaye (model band ho gaya) to live list
+    # se sahi flash model khud dhundh ke retry — aage bhi app nahi rukega.
+    first = _cached_model() or DEFAULT_MODEL
+    text, code = call(first)
+    if text:
+        _save_model(first)
+        return text
+    if code != 404:
+        if code == 200:
+            return "Gemini se khaali jawab aaya, Sir. Dobara poochho."
+        return friendly(code)
+    try:
+        candidates = discover_flash_models(key)
+    except urllib.error.HTTPError as e:
+        return friendly(e.code)
+    except Exception:
+        return friendly(0)
+    for model in candidates:
+        if model == first:
+            continue
+        text, code = call(model)
+        if text:
+            _save_model(model)
+            return text
+        if code != 404:
+            if code == 200:
+                return "Gemini se khaali jawab aaya, Sir. Dobara poochho."
+            return friendly(code)
+    return ("Gemini ka koi model abhi available nahi hai, Sir. "
+            "Thodi der baad dobara try karo.")
 
 
 # ---------------- PC actions ----------------
