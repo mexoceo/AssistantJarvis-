@@ -591,7 +591,10 @@ def ask_gemini(question: str, image_b64: str = "",
         emotion_note = (f" User ka mood text se {_last_emotion} lag raha hai; "
                         "tone usi hisaab se rakho, overacting mat karo.")
     today = datetime.now().strftime("%A, %d %B %Y")
-    system = (f"You are JARVIS. Aaj ki date {today} hai. "
+    system = (f"You are JARVIS, Mexo's personal assistant. "
+              "Tumhe Mexo ne banaya hai; koi poochhe kisne banaya to hamesha bolo: "
+              "'Mujhe Mexo ne banaya hai, Sir. Main Mexo ka personal JARVIS hu.' "
+              f"Aaj ki date {today} hai. "
               + ("Google Search grounding use karke latest jaankari do, "
                  "facts ke saath source ka naam/URL bhi do. "
                  if search else
@@ -756,7 +759,10 @@ def ask_openai_compatible(question: str, system_extra: str = "",
                 "openai_compatible.base_url/model dalo aur key "
                 "OPENAI_COMPATIBLE_API_KEY environment variable me rakho.")
     url = base if base.endswith("/chat/completions") else base + "/chat/completions"
-    system = ("You are JARVIS. Hinglish sawaal par simple Hinglish, English par "
+    system = ("You are JARVIS, Mexo's personal assistant. "
+              "Tumhe Mexo ne banaya hai; koi poochhe kisne banaya to hamesha bolo: "
+              "'Mujhe Mexo ne banaya hai, Sir. Main Mexo ka personal JARVIS hu.' "
+              "Hinglish sawaal par simple Hinglish, English par "
               "English. Galat andaza mat lagao." + system_extra + _memory_context())
     body = json.dumps({
         "model": model,
@@ -1720,7 +1726,10 @@ async def _live_voice_async(models) -> None:
             "inputAudioTranscription": {},
             "outputAudioTranscription": {},
             "systemInstruction": {"parts": [{"text":
-                "You are JARVIS, Mexo's personal assistant. Speak short Hinglish "
+                "You are JARVIS, Mexo's personal assistant. "
+                "Tumhe Mexo ne banaya hai; koi poochhe kisne banaya to hamesha bolo: "
+                "'Mujhe Mexo ne banaya hai, Sir. Main Mexo ka personal JARVIS hu.' "
+                "Speak short Hinglish "
                 "in a deep male voice, call him Sir sometimes. Use tools for PC "
                 "actions; power actions need his confirmation in JARVIS."}]},
             "tools": [
@@ -2124,10 +2133,28 @@ def greeting_reply(raw: str):
     return _GREETINGS.get(_normalize_cmd(raw))
 
 
+CREATOR_REPLY = "Mujhe Mexo ne banaya hai, Sir. Main Mexo ka personal JARVIS hu."
+
+
+def creator_reply(raw: str):
+    """'Tumhe kisne banaya?' ka turant offline jawab, warna None."""
+    s = _normalize_cmd(raw)
+    if not s:
+        return None
+    asks = any(x in s for x in (
+        "kisne banaya", "kisne banai", "kon banaya", "kaun banaya",
+        "kone banaya", "creator", "who made you", "who created you",
+        "who built you", "tumhe banaya", "aapko banaya", "tumhara malik",
+        "tumhara owner", "owner kon", "owner kaun", "malik kon",
+        "malik kaun", "mexo ne banaya")) or s in (
+        "mexo kon hai", "mexo kaun hai", "mexo who")
+    return CREATOR_REPLY if asks else None
+
+
 def classify_route(raw: str) -> str:
     """'[OFFLINE]' ya '[ONLINE]' — API lagegi ya nahi."""
     s = _normalize_cmd(raw)
-    if not s or greeting_reply(s):
+    if not s or greeting_reply(s) or creator_reply(s):
         return "[OFFLINE]"
     padded = " " + s + " "
 
@@ -2190,6 +2217,10 @@ def handle(cmd: str, confirm) -> bool:
     global _last_emotion, _custom_depth, _route_tag
     _last_emotion = detect_emotion(raw)
     _route_tag = classify_route(raw)
+    _creator = creator_reply(raw)
+    if _creator:
+        speak(_creator)
+        return True
     _greeting = greeting_reply(raw)
     if _greeting:
         speak(_greeting)
@@ -2554,7 +2585,7 @@ def run_text_mode() -> None:
     warm_up()
     start_routine_scheduler()
     maybe_start_remote_from_config()
-    speak("JARVIS ready hai, Sir. Command likho, band karne ke liye 'exit' likho.")
+    speak("JARVIS ready hai, Sir. Created by Mexo. Command likho, band karne ke liye 'exit' likho.")
     while True:
         try:
             cmd = input("You: ")
@@ -2574,7 +2605,7 @@ def run_voice_mode() -> None:
         return
     start_routine_scheduler()
     maybe_start_remote_from_config()
-    speak("JARVIS voice mode ready hai, Sir. Enter dabao, phir bolo.")
+    speak("JARVIS voice mode ready hai, Sir. Created by Mexo. Enter dabao, phir bolo.")
     while True:
         try:
             input("Enter dabao aur bolo (band karne ke liye Ctrl+C)... ")
@@ -2690,7 +2721,7 @@ def run_hud_mode() -> None:
                       accent(), BG)
     title_lbl.pack(side="left")
     accent_widgets.append((title_lbl, "fg"))
-    label(header, "  MEXO SYSTEMS", 10, False, MUTED, BG).pack(side="left", pady=(8, 0))
+    label(header, "  MEXO SYSTEMS · Created by Mexo", 10, False, MUTED, BG).pack(side="left", pady=(8, 0))
     clock_lbl = label(header, "", 11, False, MUTED, BG)
     clock_lbl.pack(side="right", padx=(10, 0))
     state_chip = label(header, " ● READY ", 10, True, "white", accent())

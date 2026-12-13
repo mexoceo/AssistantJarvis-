@@ -48,6 +48,8 @@ public class ProviderClient {
                 JSONObject system = new JSONObject();
                 system.put("role", "system");
                 system.put("content", "You are JARVIS, Mexo's personal assistant. "
+                        + "Tumhe Mexo ne banaya hai; koi poochhe kisne banaya to hamesha bolo: "
+                        + "\"Mujhe Mexo ne banaya hai, Sir. Main Mexo ka personal JARVIS hu.\" "
                         + "Reply in short Hinglish, bolne layak. "
                         + (memoryContext == null ? "" : memoryContext));
                 messages.put(system);

@@ -51,6 +51,31 @@ public final class OfflineRouter {
         }
     }
 
+    /** Creator ka pakka jawab, hamesha offline. API kabhi nahi. */
+    public static final String CREATOR_REPLY =
+            "Mujhe Mexo ne banaya hai, Sir. Main Mexo ka personal JARVIS hu.";
+
+    /**
+     * "Tumhe kisne banaya?" type sawaal ka turant local jawab, warna null.
+     */
+    public static String creatorReply(String raw) {
+        String s = normalize(raw);
+        if (s.isEmpty()) return null;
+        boolean asksCreator =
+                s.contains("kisne banaya") || s.contains("kisne banai")
+                || s.contains("kon banaya") || s.contains("kaun banaya")
+                || s.contains("kone banaya") || s.contains("creator")
+                || s.contains("who made you") || s.contains("who created you")
+                || s.contains("who built you") || s.contains("tumhe banaya")
+                || s.contains("aapko banaya") || s.contains("tumhara malik")
+                || s.contains("tumhara owner") || s.contains("owner kon")
+                || s.contains("owner kaun") || s.contains("malik kon")
+                || s.contains("malik kaun") || s.equals("mexo kon hai")
+                || s.equals("mexo kaun hai") || s.equals("mexo who")
+                || s.contains("mexo ne banaya");
+        return asksCreator ? CREATOR_REPLY : null;
+    }
+
     private static boolean has(String s, String... needles) {
         String padded = " " + s + " ";
         for (String n : needles) {
@@ -68,6 +93,7 @@ public final class OfflineRouter {
         String s = normalize(raw);
         if (s.isEmpty()) return Route.OFFLINE;
         if (greetingReply(s) != null) return Route.OFFLINE;
+        if (creatorReply(s) != null) return Route.OFFLINE;
 
         // --- Pehle pakke OFFLINE kaam (API bilkul nahi) ---
         // Memory / shortcuts / routines / briefing ka local hissa

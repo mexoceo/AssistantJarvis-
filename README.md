@@ -24,6 +24,20 @@ Hinglish samajhta hai, gehri **male** awaaz me bolta hai, sab kuch free hai.
 - HUD window: `python pc/jarvis_pc.py --hud`
 - Poori guide: `pc/README.md`
 
+## v4.2 — Mic/Listening fix + Created by Mexo (phone + PC)
+
+- **Mic sun nahi raha tha, fix:** silence timeout 400–500ms se badha kar
+  1000–1400ms (bolne se pehle band nahi hoga), permission milte hi sunna
+  apne aap shuru, hi-IN fail ho to en-IN/default language se auto-retry,
+  recognizer na mile to Google voice screen fallback, error ki saaf
+  Hinglish wajah, Listening status + awaaz ka level + live partial shabd.
+- **Settings me Mic test button:** dabao, bolo — jo suna wo screen par
+  dikhega, saath me Permission/Recognizer/Language status line.
+- **Creator identity:** koi poochhe "tumhe kisne banaya?" to JARVIS
+  bina API turant bolega: "Mujhe Mexo ne banaya hai, Sir. Main Mexo ka
+  personal JARVIS hu." UI/footer/Settings me "Created by Mexo" credit,
+  PC banner/HUD me bhi.
+
 ## v4.1 — Offline-first + LIVE fix (phone + PC)
 
 - **API tabhi lagegi jab online jaankari chahiye** (latest news/score/
