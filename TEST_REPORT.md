@@ -1,6 +1,21 @@
-# JARVIS v8.7 — Test Report
+# JARVIS v8.8 — Test Report
 
 Mexo ki shart: pehle proper test, phir APK. Ye report wahi hai.
+
+## v8.8 Zeno 2D wapas, Jarvis 3D barkarar
+
+- Zeno: phone female3d view aur PC _zeno_3d panel hata diye. Zeno ab
+  NEW/CLASSIC dono me pehle wala 2D jeevant chehra hai (asal ladki
+  image, asal honth warp, blink, face animation — v8.5 wala look).
+- Jarvis: kuch nahi badla — NEW me asal 3D (drag rotate, jabda),
+  CLASSIC me 2D image, phone + PC dono.
+- Baaki features barkarar: final send khud, AI app automation,
+  image download named folder.
+- Naye test: Java TestV14 8 + PC test_pc_v88 5.
+  Kul 626 pass, 0 fail (Java 321 + PC 305).
+- Preview Zeno2D-Jarvis3D-Preview.png dekh ke verify: Zeno pehle
+  jaisi 2D ladki, Jarvis 3D mesh.
+- Build v8.8 versionCode 21, wahi keystore, apksigner v2/v3 PASS.
 
 ## v8.7 3D character + final send + AI app automation
 

@@ -3,6 +3,15 @@
 Mexo ka personal JARVIS assistant — **phone ke liye bhi, PC ke liye bhi.**
 Hinglish samajhta hai, gehri **male** awaaz me bolta hai, sab kuch free hai.
 
+## v8.8 — Zeno pehle jaisi 2D, Jarvis 3D
+
+Mexo ke bolne par Zeno ko pehle wala 2D jeevant chehra wapas kar diya
+(asal ladki image, asal honth warp, blink, face animation) — NEW/CLASSIC
+dono mode me Zeno 2D hi rahegi. Jarvis 3D jaisa tha waisa hi hai
+(NEW = 3D ghumta sir, CLASSIC = 2D image). Phone + PC dono par yahi.
+Baaki features (final send khud, AI app automation, image download
+named folder) barkarar. Preview: Zeno2D-Jarvis3D-Preview.png.
+
 ## v8.7 — 3D character + final send + AI app automation
 
 Zeno aur Jarvis dono ab **asal 3D** me hain (NEW look): sir asal human

@@ -134,7 +134,6 @@ public class MainActivity extends Activity {
     private HudRingView hudRing;
     private FemaleAvatarView femaleAvatar;
     private MaleAvatarView maleAvatar;
-    private Head3DView female3d;
     private Head3DView male3d;
     private Runnable pendingVoiceConfirm;
     private String pendingConfirmWhat;
@@ -364,7 +363,7 @@ public class MainActivity extends Activity {
         titleBox.addView(title);
         TextView subtitle = new TextView(this);
         subtitleView = subtitle;
-        subtitle.setText("v8.7 \u00b7 JARVIS + ZENO \u00b7 Created by Mexo");
+        subtitle.setText("v8.8 \u00b7 JARVIS + ZENO \u00b7 Created by Mexo");
         subtitle.setTextColor(MUTED);
         subtitle.setTextSize(10);
         subtitle.setTypeface(Typeface.MONOSPACE);
@@ -462,10 +461,6 @@ public class MainActivity extends Activity {
             Toast.makeText(this, face ? "Avatar face" : "Reactor core",
                     Toast.LENGTH_SHORT).show();
         });
-        female3d = new Head3DView(this, true);
-        female3d.setLayoutParams(new android.widget.FrameLayout.LayoutParams(
-                android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
-                android.widget.FrameLayout.LayoutParams.MATCH_PARENT));
         male3d = new Head3DView(this, false);
         male3d.setLayoutParams(new android.widget.FrameLayout.LayoutParams(
                 android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
@@ -473,7 +468,6 @@ public class MainActivity extends Activity {
         hudBox.addView(hudRing);
         hudBox.addView(femaleAvatar);
         hudBox.addView(maleAvatar);
-        hudBox.addView(female3d);
         hudBox.addView(male3d);
         root.addView(hudBox);
         characterButton = hudButton("", true);
@@ -927,7 +921,7 @@ public class MainActivity extends Activity {
         footerView.setText("ENGINE " + engine + "  ·  MIC "
                 + (liveVoice != null && liveVoice.isRunning() ? "LIVE"
                 : listening ? "ACTIVE" : "READY")
-                + "  ·  JARVIS v8.7 · Created by Mexo");
+                + "  ·  JARVIS v8.8 · Created by Mexo");
     }
 
     private String networkLabel() {
@@ -994,7 +988,6 @@ public class MainActivity extends Activity {
         runOnUiThread(() -> {
             if (hudRing != null) hudRing.setState(state);
             if (femaleAvatar != null) femaleAvatar.setState(state);
-            if (female3d != null) female3d.setState(state);
             if (maleAvatar != null) maleAvatar.setState(state);
             if (male3d != null) male3d.setState(state);
             String label;
@@ -1073,21 +1066,17 @@ public class MainActivity extends Activity {
                     prefs().getString("female_look", "new"));
             boolean classic = "classic".equals(look);
             if (hudRing != null) hudRing.setVisibility(View.GONE);
-            // NEW look = asal 3D character, CLASSIC = purana 2D image look
+            // Zeno hamesha pehle wala 2D jeevant chehra (NEW/CLASSIC dono);
+            // Jarvis NEW me 3D, CLASSIC me 2D image look
             if (femaleAvatar != null) {
                 femaleAvatar.setVisibility(
-                        (female && classic) ? View.VISIBLE : View.GONE);
+                        female ? View.VISIBLE : View.GONE);
                 femaleAvatar.setDisplayName(femaleName());
             }
             if (maleAvatar != null) {
                 maleAvatar.setVisibility(
                         (!female && classic) ? View.VISIBLE : View.GONE);
                 maleAvatar.setDisplayName("Jarvis");
-            }
-            if (female3d != null) {
-                female3d.setVisibility(
-                        (female && !classic) ? View.VISIBLE : View.GONE);
-                female3d.setDisplayName(femaleName());
             }
             if (male3d != null) {
                 male3d.setVisibility(
@@ -1103,8 +1092,8 @@ public class MainActivity extends Activity {
             if (titleView != null) titleView.setText(female
                     ? femaleName().toUpperCase(Locale.ROOT) : "JARVIS");
             if (subtitleView != null) subtitleView.setText(female
-                    ? "v8.7 \u00b7 FEMALE CHARACTER \u00b7 Created by Mexo"
-                    : "v8.7 \u00b7 JARVIS CHARACTER \u00b7 Created by Mexo");
+                    ? "v8.8 \u00b7 FEMALE CHARACTER \u00b7 Created by Mexo"
+                    : "v8.8 \u00b7 JARVIS CHARACTER \u00b7 Created by Mexo");
             if (taglineView != null) taglineView.setText(female
                     ? "\u201CMain hamesha aapke saath hu, Mexo.\u201D"
                     : "\u201CThere are no strings on me.\u201D");
@@ -1668,7 +1657,7 @@ public class MainActivity extends Activity {
         box.addView(tgChannel);
 
         TextView charLabel = new TextView(this);
-        charLabel.setText("\nCharacter (v8.7)\nApp khulte hi female character pehle aati hai. "
+        charLabel.setText("\nCharacter (v8.8)\nApp khulte hi female character pehle aati hai. "
                 + "Switch button ya voice se badlo: \"Jarvis ko bulao\" / \"Zeno ko bulao\". "
                 + "Dono ki memory alag hai.");
         charLabel.setTextSize(13);
@@ -1684,7 +1673,7 @@ public class MainActivity extends Activity {
                 isFemaleCharacter() ? DualCharacter.MALE : DualCharacter.FEMALE, true));
         box.addView(charSwitchBtn);
         TextView aboutNote = new TextView(this);
-        aboutNote.setText("\nAbout\nJarvis + Zeno v8.7 (JARVIS system) — Created by Mexo.\n"
+        aboutNote.setText("\nAbout\nJarvis + Zeno v8.8 (JARVIS system) — Created by Mexo.\n"
                 + "Mujhe Mexo ne banaya hai, Sir. Main Mexo ka personal JARVIS hu.");
         aboutNote.setTextSize(13);
         aboutNote.setPadding(0, dp(10), 0, dp(4));
@@ -2002,7 +1991,6 @@ public class MainActivity extends Activity {
                         // Zeno ke lips wahi le jao, awaaz se sync rahenge.
                         runOnUiThread(() -> {
                             if (femaleAvatar != null) femaleAvatar.lipSeekChar(start);
-                            if (female3d != null) female3d.lipSeekChar(start);
                             if (maleAvatar != null) maleAvatar.lipSeekChar(start);
                             if (male3d != null) male3d.lipSeekChar(start);
                         });
@@ -2017,7 +2005,6 @@ public class MainActivity extends Activity {
     private void utteranceFinished() {
         runOnUiThread(() -> {
             if (femaleAvatar != null) femaleAvatar.utteranceDone();
-            if (female3d != null) female3d.utteranceDone();
             if (maleAvatar != null) maleAvatar.utteranceDone();
             if (male3d != null) male3d.utteranceDone();
             if (pendingUtterances > 0) pendingUtterances--;
@@ -2203,7 +2190,6 @@ public class MainActivity extends Activity {
             applyEmotionVoice(emotion);
             pendingUtterances = 1;
             if (femaleAvatar != null) femaleAvatar.speakText(clean, true);
-            if (female3d != null) female3d.speakText(clean, true);
             if (maleAvatar != null) maleAvatar.speakText(clean, true);
             if (male3d != null) male3d.speakText(clean, true);
             tts.speak(clean, TextToSpeech.QUEUE_FLUSH, null,
@@ -2219,7 +2205,6 @@ public class MainActivity extends Activity {
             higgsPlayer.setDataSource(file.getAbsolutePath());
             higgsPlayer.setOnCompletionListener(mp -> {
                 if (femaleAvatar != null) femaleAvatar.utteranceDone();
-                if (female3d != null) female3d.utteranceDone();
             if (maleAvatar != null) maleAvatar.utteranceDone();
             if (male3d != null) male3d.utteranceDone();
                 setHudState(HudRingView.State.IDLE);
@@ -2232,7 +2217,6 @@ public class MainActivity extends Activity {
             });
             higgsPlayer.prepare();
             if (femaleAvatar != null) femaleAvatar.speakText(fallbackText, true);
-            if (female3d != null) female3d.speakText(fallbackText, true);
             if (maleAvatar != null) maleAvatar.speakText(fallbackText, true);
             if (male3d != null) male3d.speakText(fallbackText, true);
             setHudState(HudRingView.State.SPEAKING);
@@ -2250,7 +2234,6 @@ public class MainActivity extends Activity {
             if (first) pendingUtterances = 1;
             else pendingUtterances++;
             if (femaleAvatar != null) femaleAvatar.speakText(clean, first);
-            if (female3d != null) female3d.speakText(clean, first);
             if (maleAvatar != null) maleAvatar.speakText(clean, first);
             if (male3d != null) male3d.speakText(clean, first);
             tts.speak(clean,
@@ -2391,7 +2374,6 @@ public class MainActivity extends Activity {
                 if (maleAvatar != null) maleAvatar.setLevel(level);
                 if (male3d != null) male3d.setLevel(level);
                 if (femaleAvatar != null) femaleAvatar.setLevel(level);
-                if (female3d != null) female3d.setLevel(level);
                 if (listening && lastPartial.isEmpty()) {
                     statusView.setText("Listening... bolo Sir "
                             + MicSupport.levelBar(level));
@@ -4871,7 +4853,6 @@ public class MainActivity extends Activity {
                 if (maleAvatar != null) maleAvatar.setLevel(level);
                 if (male3d != null) male3d.setLevel(level);
                 if (femaleAvatar != null) femaleAvatar.setLevel(level);
-                if (female3d != null) female3d.setLevel(level);
                 });
             }
             @Override public void onToolCall(String id, String name, JSONObject args) {
@@ -6978,3 +6959,4 @@ public class MainActivity extends Activity {
     }
 
 }
+
