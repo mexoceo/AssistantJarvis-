@@ -3,7 +3,7 @@ import com.mexo.jarvis.LiveScreen;
 import com.mexo.jarvis.V6Engine;
 import java.nio.file.*;
 
-/** v8.10: noise, fast, saaf screen, kami txt, mic toggle, hey zeno/jarvis. */
+/** v8.11: noise, fast, saaf screen, kami txt, mic toggle, hey zeno/jarvis. */
 public class TestV15 {
     static int pass = 0, fail = 0;
     static void ok(boolean c, String name) {
@@ -86,9 +86,9 @@ public class TestV15 {
         ok(svc.contains("Hey Zeno") && svc.contains("speakAs"),
                 "service hey zeno + character awaaz");
         ok(store.contains("improvements.txt"), "kami txt file");
-        ok(build.contains("--version-code 23 --version-name 8.10"),
-                "build 23 / 8.10");
-        ok(main.contains("v8.10"), "version v8.10");
+        ok(build.contains("--version-code 24 --version-name 8.11"),
+                "build 24 / 8.11");
+        ok(main.contains("v8.11"), "version v8.11");
         ok(Files.exists(Path.of(
                 "phone/src/com/mexo/jarvis/BootReceiver.java")),
                 "boot receiver");

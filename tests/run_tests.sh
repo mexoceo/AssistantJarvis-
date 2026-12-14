@@ -20,7 +20,8 @@ javac -encoding UTF-8 -d /tmp/jarvis-test-classes \
   phone/src/com/mexo/jarvis/V89Engine.java \
   phone/src/com/mexo/jarvis/LiveScreen.java \
   phone/src/com/mexo/jarvis/MicSupport.java \
-  tests/TestV5.java tests/TestV6.java tests/TestV7.java tests/TestV8.java tests/TestV9.java tests/TestV10.java tests/TestV11.java tests/TestV12.java tests/TestV13.java tests/TestV14.java tests/TestV15.java tests/TestV16.java
+  phone/src/com/mexo/jarvis/VoiceEar.java \
+  tests/TestV5.java tests/TestV6.java tests/TestV7.java tests/TestV8.java tests/TestV9.java tests/TestV10.java tests/TestV11.java tests/TestV12.java tests/TestV13.java tests/TestV14.java tests/TestV15.java tests/TestV16.java tests/TestV17.java
 java -cp /tmp/jarvis-test-classes TestV5
 java -cp /tmp/jarvis-test-classes TestV6
 java -cp /tmp/jarvis-test-classes TestV7
@@ -33,6 +34,7 @@ java -cp /tmp/jarvis-test-classes TestV13
 java -cp /tmp/jarvis-test-classes TestV14
 java -cp /tmp/jarvis-test-classes TestV15
 java -cp /tmp/jarvis-test-classes TestV16
+java -cp /tmp/jarvis-test-classes TestV17
 echo "== PC mock tests =="
 python3 tests/test_pc_v5.py
 python3 tests/test_pc_v6.py

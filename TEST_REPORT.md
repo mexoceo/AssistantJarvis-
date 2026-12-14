@@ -1,6 +1,56 @@
-# JARVIS v8.10 — Test Report
+# JARVIS v8.11 — Test Report
 
 Mexo ki shart: pehle proper test, phir APK. Ye report wahi hai.
+
+## v8.11 Asal Kaan — mic recording + Gemini transcription
+
+Mexo bola: "voice sun nahi raha achhe se, meri baat sun hi nahi pa
+raha, bol raha phir boliye. Check kar ke dena."
+
+### Audit me mili asal wajah
+- Manifest me `android.speech.RecognitionService` ki `<queries>`
+  hi nahi thi — Android 11+ package visibility ki wajah se
+  SpeechRecognizer phone ki speech service dekh hi nahi pata,
+  chup fail hota hai (ERROR_CLIENT / NO_MATCH jaisa).
+- Vivo par Google speech service / hi-IN on-device model na ho to
+  recognizer waise bhi fail — app poori tarah usi par nirbhar tha.
+- RECORD_AUDIO runtime permission manga jata tha (sahi tha),
+  SYSTEM ON takraav v8.10 me band ho chuka tha.
+
+### Naya tareeka (SpeechRecognizer par nirbhar nahi)
+- Key ho to mic se ASAL audio record (AudioRecord 16kHz,
+  VOICE_RECOGNITION source, NoiseSuppressor/AEC/AGC), screen par
+  live level bar hilta hai — awaaz ja rahi hai ya nahi, saaf dikhta hai.
+- VAD bolna shuru/rukna pakadta hai (shor ke hisaab se threshold),
+  bolna ruke to WAV Gemini ko, Hinglish transcript wapas,
+  screen par "🎤 Suna: ..." dikh kar command chalta hai.
+- Kuch na sune to wajah saaf (permission band / level kam / key
+  nahi / network) — "phir boliye" loop bilkul nahi.
+- Key na ho to purana recognizer fallback (queries ab manifest me hai).
+- Mic test: 3 sec record, level peak % + "jo suna" text dialog me.
+
+### Khud test kiya (saboot)
+- Asal Hindi TTS audio banayi (gTTS): "Jarvis time kya hai",
+  "Zeno aaj bahut thak gaya hu", "browser me cricket score search karo"
+  — teeno ko VAD pipeline se guzara: peak level 90% / 99% / 99%,
+  speech 1536ms / 2048ms / 2368ms, teeno DONE_SPEECH
+  (bolna pakda + rukna pakda). TestV17 me ye asal naap hai.
+- Khamoshi aur halka shor bolna nahi banta (7 sec me band, loop nahi).
+- Mock Gemini transcript saaf karna + route: time = offline,
+  thak gaya = Zeno mood thaka, cricket = live browser action.
+- Permission/key/level/network ki saaf wajah ke test.
+- Naye test: Java TestV17 52. Kul 787 pass, 0 fail
+  (Java 455 + PC 332).
+- Build v8.11 versionCode 24, wahi keystore, apksigner v2/v3 PASS.
+
+### Kya phone par hi hoga (sach)
+- Gemini transcription ka asal jawab Mexo ki key + uske phone ke
+  mic se hi pakka hoga — yahan key/device nahi hai, isliye
+  transcript mock se test hua, audio/VAD asal naap se.
+- Mexo ke 3 test steps: (1) Settings > Mic test, 3 sec bolo,
+  level + "jo suna" dekho. (2) MIC dabao, "Jarvis time kya hai"
+  bolo, screen par "🎤 Suna" + jawab awaaz me. (3) "Zeno aaj bahut
+  thak gaya hu" bolo, Zeno ka care jawab aana chahiye.
 
 ## v8.10 Voice reply loop fix (Mexo ke asal video par)
 

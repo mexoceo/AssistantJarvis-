@@ -18,9 +18,9 @@ public class TestV14 {
            "Jarvis NEW me 3D dikhe");
         ok(main.contains("(!female && classic) ? View.VISIBLE : View.GONE"),
            "Jarvis CLASSIC me 2D dikhe");
-        ok(main.contains("v8.10"), "version v8.10");
-        ok(build.contains("--version-code 23 --version-name 8.10"),
-           "build versionCode 23 / 8.10");
+        ok(main.contains("v8.11"), "version v8.11");
+        ok(build.contains("--version-code 24 --version-name 8.11"),
+           "build versionCode 24 / 8.11");
         ok(main.contains("AppAutomation") || main.contains("automation"),
            "AI automation barkarar");
         System.out.println("TestV14: " + pass + " pass, " + fail + " fail");

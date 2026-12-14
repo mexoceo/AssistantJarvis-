@@ -150,6 +150,89 @@ public class GeminiClient {
         }, cb);
     }
 
+    /**
+     * v8.11 Asal Kaan: mic ki WAV recording Gemini ko bhejo, Hinglish
+     * transcript wapas. Phone ke SpeechRecognizer par nirbhar nahi —
+     * Vivo par Google speech service / hi-IN model na ho tab bhi sunega.
+     * Jawab VoiceEar.cleanTranscript se saaf hokar aata hai ("" = kuch nahi suna).
+     */
+    public static void transcribeAudio(final Context ctx, final String apiKey,
+                                       final byte[] wavBytes,
+                                       final Callback cb) {
+        final String base64 = android.util.Base64.encodeToString(
+                wavBytes, android.util.Base64.NO_WRAP);
+        runWithSelfHeal(ctx, apiKey, model -> {
+            JSONArray parts = new JSONArray();
+            JSONObject inline = new JSONObject();
+            inline.put("mime_type", "audio/wav");
+            inline.put("data", base64);
+            parts.put(new JSONObject().put("inline_data", inline));
+            parts.put(new JSONObject().put("text", VoiceEar.TRANSCRIBE_PROMPT));
+            String raw = callTranscribe(apiKey, model, parts);
+            String clean = VoiceEar.cleanTranscript(raw);
+            // Khaali transcript bhi sahi jawab hai — self-heal use
+            // "khaali jawab" error na samjhe, isliye marker bhejo.
+            return clean.isEmpty() ? "NO_SPEECH" : clean;
+        }, new Callback() {
+            @Override public void onResult(String text) {
+                cb.onResult(VoiceEar.cleanTranscript(text));
+            }
+            @Override public void onError(String message) {
+                cb.onError(message);
+            }
+        });
+    }
+
+    /** Transcription ke liye alag body: persona/system prompt nahi,
+     *  temperature 0 — model jawab na de, sirf suna hua likhe. */
+    private static String callTranscribe(String apiKey, String model,
+                                         JSONArray parts) throws Exception {
+        try {
+            return callTranscribeOnce(apiKey, model, parts, true);
+        } catch (GeminiException e) {
+            if (e.code == 400) {
+                return callTranscribeOnce(apiKey, model, parts, false);
+            }
+            throw e;
+        }
+    }
+
+    private static String callTranscribeOnce(String apiKey, String model,
+                                             JSONArray parts,
+                                             boolean withThinking)
+            throws Exception {
+        URL url = new URL(BASE + "/models/" + model + ":generateContent");
+        HttpURLConnection conn = open(url);
+        conn.setRequestMethod("POST");
+        conn.setConnectTimeout(10000);
+        conn.setReadTimeout(45000);
+        conn.setDoOutput(true);
+        conn.setRequestProperty("Content-Type", "application/json");
+        conn.setRequestProperty("x-goog-api-key", apiKey);
+
+        JSONObject body = new JSONObject();
+        JSONObject content = new JSONObject();
+        content.put("role", "user");
+        content.put("parts", parts);
+        body.put("contents", new JSONArray().put(content));
+        JSONObject gen = new JSONObject();
+        gen.put("maxOutputTokens", 300);
+        gen.put("temperature", 0);
+        if (withThinking) {
+            gen.put("thinkingConfig",
+                    new JSONObject().put("thinkingBudget", 0));
+        }
+        body.put("generationConfig", gen);
+
+        try (OutputStream os = conn.getOutputStream()) {
+            os.write(body.toString().getBytes(StandardCharsets.UTF_8));
+        }
+        int code = conn.getResponseCode();
+        String response = readBody(conn, code);
+        if (code < 200 || code >= 300) throw httpError(code);
+        return extractText(new JSONObject(response));
+    }
+
     /** Fast talk: streamGenerateContent (SSE). Sentences are delivered via
      *  onSentence the moment they complete. If streaming fails before any
      *  sentence arrives, falls back to a normal ask() and delivers its

@@ -3,6 +3,18 @@
 Mexo ka personal JARVIS assistant — **phone ke liye bhi, PC ke liye bhi.**
 Hinglish samajhta hai, gehri **male** awaaz me bolta hai, sab kuch free hai.
 
+## v8.11 — Asal Kaan (mic record + Gemini sunna)
+
+Voice sunna asal me theek: ab phone ke SpeechRecognizer par
+nirbhar nahi (Vivo par wo chup fail hota tha, manifest me
+RecognitionService queries bhi nahi thi). API key ho to mic se
+asal audio record hota hai, screen par live level bar hilta hai,
+bolna rukte hi Gemini Hinglish transcript deta hai, screen par
+"🎤 Suna: ..." dikh kar command chalta hai. Kuch na sune to wajah
+saaf boli jati hai, "phir boliye" loop nahi. Mic test 3 sec
+record karke level + jo suna dikhata hai. Key na ho to purana
+recognizer fallback chalega.
+
 ## v8.10 — Voice reply loop fix
 
 Mexo ke asal phone video par fix: SYSTEM ON service aur app ek

@@ -190,6 +190,8 @@ public class MainActivity extends Activity {
     private TextToSpeech tts;
     private boolean ttsReady = false;
     private SpeechRecognizer recognizer;
+    // v8.11 Asal Kaan: mic recording + Gemini transcription.
+    private final MicRecorder earRecorder = new MicRecorder();
     private boolean listening = false;
     // v4.3 in-app fast mic state
     private boolean pendingMicStart = false;
@@ -395,7 +397,7 @@ public class MainActivity extends Activity {
         titleBox.addView(title);
         TextView subtitle = new TextView(this);
         subtitleView = subtitle;
-        subtitle.setText("v8.10 \u00b7 JARVIS + ZENO \u00b7 Created by Mexo");
+        subtitle.setText("v8.11 \u00b7 JARVIS + ZENO \u00b7 Created by Mexo");
         subtitle.setTextColor(MUTED);
         subtitle.setTextSize(10);
         subtitle.setTypeface(Typeface.MONOSPACE);
@@ -1021,7 +1023,7 @@ public class MainActivity extends Activity {
         footerView.setText("ENGINE " + engine + "  ·  MIC "
                 + (liveVoice != null && liveVoice.isRunning() ? "LIVE"
                 : listening ? "ACTIVE" : "READY")
-                + "  ·  JARVIS v8.10 · Created by Mexo");
+                + "  ·  JARVIS v8.11 · Created by Mexo");
     }
 
     private String networkLabel() {
@@ -1192,8 +1194,8 @@ public class MainActivity extends Activity {
             if (titleView != null) titleView.setText(female
                     ? femaleName().toUpperCase(Locale.ROOT) : "JARVIS");
             if (subtitleView != null) subtitleView.setText(female
-                    ? "v8.10 \u00b7 FEMALE CHARACTER \u00b7 Created by Mexo"
-                    : "v8.10 \u00b7 JARVIS CHARACTER \u00b7 Created by Mexo");
+                    ? "v8.11 \u00b7 FEMALE CHARACTER \u00b7 Created by Mexo"
+                    : "v8.11 \u00b7 JARVIS CHARACTER \u00b7 Created by Mexo");
             if (taglineView != null) taglineView.setText(female
                     ? "\u201CMain hamesha aapke saath hu, Mexo.\u201D"
                     : "\u201CThere are no strings on me.\u201D");
@@ -1729,7 +1731,7 @@ public class MainActivity extends Activity {
         micLabel.setPadding(0, dp(10), 0, dp(4));
         box.addView(micLabel);
         final AlertDialog[] settingsDialog = new AlertDialog[1];
-        Button micTest = smallButton("🎤 Mic test karo (bolo, main sununga)");
+        Button micTest = smallButton("🎤 Mic test karo (3 sec bolo, jo suna dikhega)");
         micTest.setOnClickListener(v -> {
             if (settingsDialog[0] != null) settingsDialog[0].dismiss();
             startListening(true);
@@ -1809,7 +1811,7 @@ public class MainActivity extends Activity {
         box.addView(tgChannel);
 
         TextView charLabel = new TextView(this);
-        charLabel.setText("\nCharacter (v8.10)\nApp khulte hi female character pehle aati hai. "
+        charLabel.setText("\nCharacter (v8.11)\nApp khulte hi female character pehle aati hai. "
                 + "Switch button ya voice se badlo: \"Jarvis ko bulao\" / \"Zeno ko bulao\". "
                 + "Dono ki memory alag hai.");
         charLabel.setTextSize(13);
@@ -1825,7 +1827,7 @@ public class MainActivity extends Activity {
                 isFemaleCharacter() ? DualCharacter.MALE : DualCharacter.FEMALE, true));
         box.addView(charSwitchBtn);
         TextView aboutNote = new TextView(this);
-        aboutNote.setText("\nAbout\nJarvis + Zeno v8.10 (JARVIS system) — Created by Mexo.\n"
+        aboutNote.setText("\nAbout\nJarvis + Zeno v8.11 (JARVIS system) — Created by Mexo.\n"
                 + "Mujhe Mexo ne banaya hai, Sir. Main Mexo ka personal JARVIS hu.");
         aboutNote.setTextSize(13);
         aboutNote.setPadding(0, dp(10), 0, dp(4));
@@ -1989,7 +1991,11 @@ public class MainActivity extends Activity {
         try { rec = SpeechRecognizer.isRecognitionAvailable(this); }
         catch (Exception ignored) { }
         String lang = prefs().getString("mic_lang", "hi-IN");
+        boolean ear = store != null && store.hasApiKey();
         return "Permission: " + (perm ? "OK" : "NAHI mili")
+                + " · Sunne ka tareeka: " + (ear
+                        ? "Asal Kaan (mic record + Gemini, Hinglish)"
+                        : "Phone recognizer (key dalo to Asal Kaan chalega)")
                 + " · Recognizer: " + (rec ? "available" : "NAHI hai")
                 + " · Language: " + lang;
     }
@@ -2450,6 +2456,7 @@ public class MainActivity extends Activity {
             conversationMode = false;
             continuousListening = false;
             stopSpeaking();
+            earRecorder.cancel();
             if (recognizer != null && listening) {
                 try { recognizer.stopListening(); } catch (Exception ignored) { }
             }
@@ -2488,6 +2495,13 @@ public class MainActivity extends Activity {
             statusView.setText("Mic permission maang raha hoon...");
             return;
         }
+        // v8.11 ASAL FIX: key ho to phone ke SpeechRecognizer par nirbhar
+        // hi mat raho (Vivo par wo chup fail hota tha — "phir boliye" loop).
+        // Mic se asal audio record karke Gemini se Hinglish transcript lo.
+        if (VoiceEar.useGeminiEar(store != null && store.hasApiKey())) {
+            startEarListening(testMode);
+            return;
+        }
         boolean onDeviceAvailable = Build.VERSION.SDK_INT >= 31
                 && SpeechRecognizer.isOnDeviceRecognitionAvailable(this);
         if (!onDeviceAvailable && !SpeechRecognizer.isRecognitionAvailable(this)) {
@@ -2508,6 +2522,161 @@ public class MainActivity extends Activity {
                 MicSupport.deviceLanguageTag());
         micLangIndex = 0;
         beginRecognize();
+    }
+
+    /**
+     * v8.11 Asal Kaan: mic se asal audio record karo, level bar screen par
+     * hilta dikhe, bolna ruke to Gemini Hinglish transcript de, phir wahi
+     * command chale. Kuch na sune to wajah saaf — "phir boliye" loop nahi.
+     * Mic test me 3 sec pakki recording, phir "jo suna" text me dikhta hai.
+     */
+    private void startEarListening(final boolean testMode) {
+        micTestMode = testMode;
+        SystemService.pauseWakeListening();
+        stopSpeaking();
+        requestMicAudioFocus();
+        listening = true;
+        refreshMicUi();
+        setHudState(HudRingView.State.LISTENING);
+        statusView.setText(testMode
+                ? "🎤 Mic test: 3 sec bolo, level bar dekho"
+                : "🎤 SUN RAHA HU — bolo Sir " + VoiceEar.levelBar(0f));
+        earRecorder.start(this, testMode ? 3000 : 0, noiseReduceOn(),
+                new MicRecorder.Listener() {
+            @Override public void onLevel(float level) {
+                runOnUiThread(() -> {
+                    if (hudRing != null) hudRing.setAudioLevel(level);
+                    if (maleAvatar != null) maleAvatar.setLevel(level);
+                    if (male3d != null) male3d.setLevel(level);
+                    if (femaleAvatar != null) femaleAvatar.setLevel(level);
+                    if (listening) {
+                        statusView.setText("🎤 SUN RAHA HU — bolo Sir "
+                                + VoiceEar.levelBar(level));
+                    }
+                });
+            }
+
+            @Override public void onDone(byte[] wav, float peak,
+                                         boolean heardSpeech, long durationMs) {
+                runOnUiThread(() -> onEarRecorded(testMode, wav, peak,
+                        heardSpeech, durationMs));
+            }
+
+            @Override public void onError(String reason) {
+                runOnUiThread(() -> {
+                    boolean test = micTestMode;
+                    micTestMode = false;
+                    stopUiListening();
+                    conversationMode = false;
+                    micMuted = true;
+                    refreshMicUi();
+                    routeTag = "[OFFLINE]";
+                    addLog(characterDisplayName(), reason);
+                    if (test) showEarTestResult("", 0f, reason);
+                    else reply(reason);
+                });
+            }
+        });
+    }
+
+    private void onEarRecorded(boolean testMode, byte[] wav, float peak,
+                               boolean heardSpeech, long durationMs) {
+        micTestMode = false;
+        stopUiListening();
+        boolean hasPerm = checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+                == PackageManager.PERMISSION_GRANTED;
+        boolean hasKey = store != null && store.hasApiKey();
+        if (!heardSpeech || peak < 0.07f) {
+            // Awaaz mic tak pahunchi hi nahi — wajah saaf, loop nahi.
+            String why = VoiceEar.diagnosis(hasPerm, hasKey, heardSpeech,
+                    peak, null);
+            conversationMode = false;
+            micMuted = true;
+            refreshMicUi();
+            routeTag = "[OFFLINE]";
+            addLog(characterDisplayName(), why
+                    + " (peak level " + Math.round(peak * 100) + "%)");
+            if (testMode) showEarTestResult("", peak, why);
+            else reply(why);
+            return;
+        }
+        setHudState(HudRingView.State.THINKING);
+        statusView.setText("Samajh raha hoon... 🎤");
+        final long startedAt = System.currentTimeMillis();
+        GeminiClient.transcribeAudio(this, store.getApiKey(), wav,
+                new GeminiClient.Callback() {
+            @Override public void onResult(String heard) {
+                runOnUiThread(() -> {
+                    String clean = heard == null ? "" : heard.trim();
+                    if (clean.isEmpty()) {
+                        String why = VoiceEar.diagnosis(hasPerm, hasKey,
+                                true, peak, null);
+                        conversationMode = false;
+                        micMuted = true;
+                        refreshMicUi();
+                        routeTag = "[OFFLINE]";
+                        addLog(characterDisplayName(), why);
+                        if (testMode) showEarTestResult("", peak, why);
+                        else reply(why);
+                        return;
+                    }
+                    emptyStreak = 0;
+                    long ms = System.currentTimeMillis() - startedAt;
+                    statusView.setText("Suna " + V89Engine.latencyLabel(ms)
+                            + " me — jawab de raha hu");
+                    if (testMode) {
+                        showEarTestResult(clean, peak, null);
+                    } else {
+                        // Jo suna, screen par saaf dikhe, phir command chale.
+                        addLog("🎤 Suna", clean);
+                        handleCommand(clean);
+                    }
+                });
+            }
+
+            @Override public void onError(String message) {
+                runOnUiThread(() -> {
+                    String why = VoiceEar.diagnosis(hasPerm, hasKey,
+                            true, peak, message);
+                    conversationMode = false;
+                    micMuted = true;
+                    refreshMicUi();
+                    routeTag = "[ONLINE]";
+                    addLog(characterDisplayName(), why);
+                    if (testMode) showEarTestResult("", peak, why);
+                    else reply(why);
+                });
+            }
+        });
+    }
+
+    /** Mic test ka result: level + jo suna, ek tap me pakka. */
+    private void showEarTestResult(String heard, float peak, String why) {
+        routeTag = "[ONLINE]";
+        String level = "Mic level peak: " + Math.round(peak * 100) + "% "
+                + VoiceEar.levelBar(peak);
+        if (heard != null && !heard.isEmpty()) {
+            addLog(characterDisplayName(), "Mic test OK. Maine suna: \""
+                    + heard + "\"\n" + level);
+            reply("Mic test ho gaya, Sir. Maine suna: " + heard);
+            new AlertDialog.Builder(this)
+                    .setTitle("🎤 Mic test OK")
+                    .setMessage("Maine suna:\n\"" + heard + "\"\n\n" + level
+                            + "\n\nAb MIC dabakar koi bhi command bolo, "
+                            + "main sununga.")
+                    .setPositiveButton("Theek hai", null)
+                    .show();
+        } else {
+            addLog(characterDisplayName(), "Mic test me kuch suna nahi.\n"
+                    + level + "\n" + (why == null ? "" : why));
+            reply("Mic test me kuch suna nahi, Sir. Wajah screen par hai.");
+            new AlertDialog.Builder(this)
+                    .setTitle("🎤 Mic test")
+                    .setMessage(level + "\n\n"
+                            + (why == null ? "Kuch suna nahi, Sir." : why))
+                    .setPositiveButton("Theek hai", null)
+                    .show();
+        }
     }
 
     private void requestMicAudioFocus() {
@@ -2853,6 +3022,7 @@ public class MainActivity extends Activity {
         if (liveVoice != null) liveVoice.stop();
         if (remoteDashboard != null) remoteDashboard.stop();
         if (higgsPlayer != null) { higgsPlayer.release(); higgsPlayer = null; }
+        earRecorder.cancel();
         if (recognizer != null) recognizer.destroy();
         if (tts != null) { tts.stop(); tts.shutdown(); }
         super.onDestroy();
