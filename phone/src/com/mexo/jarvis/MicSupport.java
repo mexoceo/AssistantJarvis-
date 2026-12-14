@@ -28,6 +28,49 @@ public final class MicSupport {
 
     private MicSupport() { }
 
+    // v8.10: bolna shuru karne se pehle recognizer band na ho.
+    // 750/550ms bahut chhota tha (video me awaaz pakdi hi nahi gayi).
+    public static final int COMPLETE_SILENCE_MS = 1500;
+    public static final int POSSIBLY_COMPLETE_SILENCE_MS = 1200;
+    public static final int MINIMUM_LENGTH_MS = 600;
+
+    /**
+     * Khaali result / no-match par kya karein.
+     * Pehli 2 baar chup-chaap dobara suno, teesri baar ek baar bolkar
+     * ruk jao — "kuch suna nahi" ka loop kabhi nahi chalega.
+     * Return: 0 = chup dobara suno, 1 = ek baar bolo aur mic band.
+     */
+    public static int emptyResultAction(int emptyStreak) {
+        return emptyStreak >= 3 ? 1 : 0;
+    }
+
+    /**
+     * TTS utterance tracker (v8.10): QUEUE_FLUSH/stop par purani
+     * utterance ka onDone/onError der se aata hai. Wo stale callback
+     * nayi boli ko khatam samajh kar mic khol deta tha aur startListening
+     * reply ko beech me kaat deta tha — video wala loop yahi tha.
+     * Sirf wahi id finish maano jo abhi active set me hai.
+     */
+    public static final class UtteranceTracker {
+        private final java.util.HashSet<String> active =
+                new java.util.HashSet<>();
+
+        /** Nayi boli shuru; flush=true ho to purani sab stale ho gayi. */
+        public synchronized void begin(String id, boolean flush) {
+            if (flush) active.clear();
+            if (id != null) active.add(id);
+        }
+
+        /** True sirf tab jab ye id abhi active thi (stale par false). */
+        public synchronized boolean finish(String id) {
+            return id != null && active.remove(id);
+        }
+
+        public synchronized boolean isEmpty() { return active.isEmpty(); }
+        public synchronized int size() { return active.size(); }
+        public synchronized void clear() { active.clear(); }
+    }
+
     /** Language galat/available nahi — agli language try karni hai. */
     public static boolean isLanguageError(int error) {
         return error == ERR_LANGUAGE_NOT_SUPPORTED

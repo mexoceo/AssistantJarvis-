@@ -48,6 +48,29 @@ public class SystemService extends Service {
     private static final int NOTIF_ID = 6001;
 
     public static volatile boolean running = false;
+    /** v8.10: app screen saamne ho to wake mic band — dono recognizer
+     *  ek saath mic pakadte the, isliye awaaz pakdi nahi jaati thi. */
+    public static volatile boolean uiActive = false;
+    private static SystemService instance = null;
+
+    /** App saamne aaya / mic dabaa: wake sunna turant band karo. */
+    public static void pauseWakeListening() {
+        SystemService svc = instance;
+        if (svc != null) {
+            svc.handler.post(() -> {
+                svc.handler.removeCallbacks(svc.wakeRunnable);
+                svc.stopRecognizer();
+            });
+        }
+    }
+
+    /** App peeche gaya: SYSTEM ON ho to wake sunna wapas shuru. */
+    public static void resumeWakeListening(android.content.Context ctx) {
+        SystemService svc = instance;
+        if (svc != null && running && !uiActive) {
+            svc.handler.postDelayed(svc.wakeRunnable, 700);
+        }
+    }
     /** Ringing call ka number/naam, MainActivity answer command ke liye. */
     public static volatile String ringingName = null;
     public static volatile boolean ringing = false;
@@ -65,6 +88,7 @@ public class SystemService extends Service {
     /** Live mode: dusra app saamne ho tab bhi bina wake command suno. */
     public static volatile boolean liveMode = false;
     private boolean partialWakeStopped = false;
+    private final Runnable wakeRunnable = this::startWakeListening;
 
     @Override
     public IBinder onBind(Intent intent) { return null; }
@@ -91,6 +115,7 @@ public class SystemService extends Service {
         }
         if (ACTION_LIVE_LISTEN.equals(action)) liveMode = true;
         running = true;
+        instance = this;
         getSharedPreferences("jarvis_prefs", MODE_PRIVATE)
                 .edit().putBoolean("system_on", true).apply();
         ensureChannel();
@@ -108,12 +133,13 @@ public class SystemService extends Service {
         }
         initTts();
         registerCallListener();
-        handler.postDelayed(this::startWakeListening, 600);
+        if (!uiActive) handler.postDelayed(wakeRunnable, 600);
         return START_STICKY;
     }
 
     private void stopSystem() {
         running = false;
+        if (instance == this) instance = null;
         ringing = false;
         getSharedPreferences("jarvis_prefs", MODE_PRIVATE)
                 .edit().putBoolean("system_on", false).apply();
@@ -128,6 +154,7 @@ public class SystemService extends Service {
     @Override
     public void onDestroy() {
         running = false;
+        if (instance == this) instance = null;
         handler.removeCallbacksAndMessages(null);
         stopRecognizer();
         unregisterCallListener();
@@ -215,9 +242,9 @@ public class SystemService extends Service {
     }
 
     private void startWakeListening() {
-        if (!running || listening) return;
+        if (!running || listening || uiActive) return;
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-            handler.postDelayed(this::startWakeListening, 8000);
+            handler.postDelayed(wakeRunnable, 8000);
             return;
         }
         try {
@@ -234,8 +261,7 @@ public class SystemService extends Service {
                     // Battery bachao: baar-baar galti ho to dheere retry.
                     errorStreak = Math.min(errorStreak + 1, 6);
                     long delay = 700L + errorStreak * 700L;
-                    if (running) handler.postDelayed(
-                            SystemService.this::startWakeListening, delay);
+                    if (running) handler.postDelayed(wakeRunnable, delay);
                 }
                 @Override public void onResults(Bundle results) {
                     listening = false;
@@ -245,8 +271,7 @@ public class SystemService extends Service {
                             ? list.get(0) : "";
                     errorStreak = 0;
                     handleHeard(heard);
-                    if (running) handler.postDelayed(
-                            SystemService.this::startWakeListening, 500);
+                    if (running) handler.postDelayed(wakeRunnable, 500);
                 }
                 @Override public void onPartialResults(Bundle p) {
                     ArrayList<String> list = p.getStringArrayList(
@@ -282,7 +307,7 @@ public class SystemService extends Service {
             recognizer.startListening(intent);
         } catch (Exception e) {
             listening = false;
-            if (running) handler.postDelayed(this::startWakeListening, 3000);
+            if (running) handler.postDelayed(wakeRunnable, 3000);
         }
     }
 

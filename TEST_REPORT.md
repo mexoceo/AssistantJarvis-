@@ -1,6 +1,35 @@
-# JARVIS v8.9 — Test Report
+# JARVIS v8.10 — Test Report
 
 Mexo ki shart: pehle proper test, phir APK. Ye report wahi hai.
+
+## v8.10 Voice reply loop fix (Mexo ke asal video par)
+
+- Video (10s, JARVIS CLASSIC): status Listening/Speaking ghum raha
+  tha, audio me TTS error linein ("voice recognizer jawab nahi",
+  "kuch suna nahi Sir") — user ki baat recognize nahi ho rahi thi.
+- ASAL WAJAH 1: SYSTEM ON service aur app dono ek saath
+  SpeechRecognizer chala rahe the, mic takraata tha. Fix: app
+  saamne (onResume) = wake mic band, app peeche (onPause) = wake
+  wapas. Mic dabane par bhi service pause.
+- WAJAH 2: TTS QUEUE_FLUSH/stop ka stale onDone nayi boli ko khatam
+  samajh kar mic khol deta tha, startListening reply kaat deta tha.
+  Fix: MicSupport.UtteranceTracker — sirf active id finish maano,
+  warmup/stale ignore, TTS bol raha ho to mic nahi khulega.
+- WAJAH 3: silence 750/550ms bahut chhota + khaali result par error
+  bol-bol kar loop. Fix: 1500/1200/600ms, khaali par 2 baar chup
+  dobara suno, teesri baar ek hint bolkar mic band.
+- Barge-in recorder turant stop+release (mic busy na mile).
+- Mic label chhota (SUN RAHA HU / BOL RAHA HU / MIC OFF), chip
+  SUN RAHA/SOCH RAHA/BOL RAHA — kata/overlap gaya.
+- Settings me Mic test ke saath Awaaz test button ("Mexo, awaaz
+  aa rahi hai"), TTS volume/stream pakka, error log me dikhega.
+- PC me ye galti nahi thi (wahan dual recognizer nahi hai), PC
+  code nahi chhua.
+- Naye test: Java TestV16 29. Kul 735 pass, 0 fail
+  (Java 403 + PC 332).
+- Build v8.10 versionCode 23, wahi keystore, apksigner v2/v3 PASS.
+  Asal device par Mexo ka test: mic dabao, "Jarvis time kya hai"
+  bolo, jawab awaaz me aana chahiye.
 
 ## v8.9 Saaf chat, mic mute, kami txt, Hey Zeno/Jarvis
 

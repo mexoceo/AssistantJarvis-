@@ -3,6 +3,16 @@
 Mexo ka personal JARVIS assistant — **phone ke liye bhi, PC ke liye bhi.**
 Hinglish samajhta hai, gehri **male** awaaz me bolta hai, sab kuch free hai.
 
+## v8.10 — Voice reply loop fix
+
+Mexo ke asal phone video par fix: SYSTEM ON service aur app ek
+saath mic pakad rahe the isliye awaaz pakdi nahi jaati thi aur
+"kuch suna nahi" ka loop banta tha. Ab app saamne ho to wake mic
+band, peeche jao to wapas. TTS ki purani boli ka callback nayi
+boli ko nahi kaatega, silence time 1500/1200ms, khaali suna to
+chup dobara sunega (error bol-bol kar loop nahi). Mic button
+label chhota saaf, Settings me Mic test + Awaaz test dono.
+
 ## v8.9 — Saaf chat screen, mic mute toggle, kami txt, Hey Zeno/Jarvis
 
 Mexo ki nayi spec:

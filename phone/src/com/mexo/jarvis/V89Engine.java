@@ -30,10 +30,10 @@ public final class V89Engine {
     public static String micLabel(MicState state) {
         if (state == null) return "● MIC";
         switch (state) {
-            case LISTENING: return "🎤 SUN RAHA HU — mute ke liye dabao";
-            case SPEAKING: return "🔊 BOL RAHA HU — mute ke liye dabao";
+            case LISTENING: return "🎤 SUN RAHA HU";
+            case SPEAKING: return "🔊 BOL RAHA HU";
             case MUTED:
-            default: return "🔇 MIC OFF / MUTE — sunne ke liye dabao";
+            default: return "🔇 MIC OFF";
         }
     }
 

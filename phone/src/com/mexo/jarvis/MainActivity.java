@@ -128,7 +128,7 @@ public class MainActivity extends Activity {
     private EditText input;
     private Button micButton;
     private Button roundMicButton;
-    // v8.9: mic toggle/mute + saaf chat screen + fast latency
+    // v8.10: mic toggle/mute + saaf chat screen + fast latency
     private boolean micMuted = true;
     private long listenStartedAt = 0;
     private final java.util.List<View> consoleViews = new ArrayList<>();
@@ -206,6 +206,11 @@ public class MainActivity extends Activity {
     private String pendingCommand = null;
     private Uri pendingCameraUri = null;
     private int pendingUtterances = 0;
+    // v8.10: stale TTS callback guard + khaali-result loop rokna.
+    private final MicSupport.UtteranceTracker utterances =
+            new MicSupport.UtteranceTracker();
+    private int emptyStreak = 0;
+    private boolean uiForeground = false;
     private volatile HudRingView.State hudState = HudRingView.State.IDLE;
     private int utteranceSeq = 0;
     private boolean maleVoiceFound = false;
@@ -226,6 +231,27 @@ public class MainActivity extends Activity {
     private static final int MUTED = Color.parseColor("#7B7F88");
     private static final int BORDER = Color.parseColor("#531920");
     private static final int PANEL2 = Color.parseColor("#130D0F");
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        uiForeground = true;
+        // v8.10 ASAL WAJAH: SYSTEM ON service aur app dono ek saath
+        // SpeechRecognizer chala rahe the — mic takraata tha, awaaz
+        // pakdi nahi jaati thi aur error bol-bol kar loop banta tha.
+        // App saamne ho to wake service ka mic band rakho.
+        SystemService.uiActive = true;
+        SystemService.pauseWakeListening();
+    }
+
+    @Override
+    protected void onPause() {
+        uiForeground = false;
+        SystemService.uiActive = false;
+        // App peeche gaya: SYSTEM ON ho to wake sunna wapas shuru.
+        SystemService.resumeWakeListening(this);
+        super.onPause();
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -369,7 +395,7 @@ public class MainActivity extends Activity {
         titleBox.addView(title);
         TextView subtitle = new TextView(this);
         subtitleView = subtitle;
-        subtitle.setText("v8.9 \u00b7 JARVIS + ZENO \u00b7 Created by Mexo");
+        subtitle.setText("v8.10 \u00b7 JARVIS + ZENO \u00b7 Created by Mexo");
         subtitle.setTextColor(MUTED);
         subtitle.setTextSize(10);
         subtitle.setTypeface(Typeface.MONOSPACE);
@@ -418,7 +444,7 @@ public class MainActivity extends Activity {
         stateChip = new TextView(this);
         stateChip.setText("● READY");
         stateChip.setTextColor(accentColor());
-        stateChip.setTextSize(11);
+        stateChip.setTextSize(10);
         stateChip.setSingleLine(true);
         stateChip.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
         stateChip.setGravity(Gravity.CENTER);
@@ -585,6 +611,8 @@ public class MainActivity extends Activity {
         micButton = hudButton(V89Engine.micLabel(V89Engine.MicState.MUTED), true);
         micButton.setLayoutParams(new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        micButton.setSingleLine(true);
+        micButton.setTextSize(13);
         micButton.setOnClickListener(v -> toggleListening());
         voiceRow.addView(micButton);
         liveButton = hudButton("LIVE VOICE", false);
@@ -861,7 +889,7 @@ public class MainActivity extends Activity {
                 .show();
     }
 
-    // ---------- v8.9: saaf screen, mic toggle, noise, kami note ----------
+    // ---------- v8.10: saaf screen, mic toggle, noise, kami note ----------
     private boolean consoleVisible() {
         return !prefs().getBoolean("clean_screen",
                 V89Engine.cleanScreenDefault());
@@ -993,7 +1021,7 @@ public class MainActivity extends Activity {
         footerView.setText("ENGINE " + engine + "  ·  MIC "
                 + (liveVoice != null && liveVoice.isRunning() ? "LIVE"
                 : listening ? "ACTIVE" : "READY")
-                + "  ·  JARVIS v8.9 · Created by Mexo");
+                + "  ·  JARVIS v8.10 · Created by Mexo");
     }
 
     private String networkLabel() {
@@ -1064,9 +1092,9 @@ public class MainActivity extends Activity {
             if (male3d != null) male3d.setState(state);
             String label;
             switch (state) {
-                case LISTENING: label = "Listening"; break;
-                case THINKING: label = "Thinking"; break;
-                case SPEAKING: label = "Speaking"; break;
+                case LISTENING: label = "Sun raha"; break;
+                case THINKING: label = "Soch raha"; break;
+                case SPEAKING: label = "Bol raha"; break;
                 case IDLE:
                 default: label = "Ready"; break;
             }
@@ -1164,8 +1192,8 @@ public class MainActivity extends Activity {
             if (titleView != null) titleView.setText(female
                     ? femaleName().toUpperCase(Locale.ROOT) : "JARVIS");
             if (subtitleView != null) subtitleView.setText(female
-                    ? "v8.9 \u00b7 FEMALE CHARACTER \u00b7 Created by Mexo"
-                    : "v8.9 \u00b7 JARVIS CHARACTER \u00b7 Created by Mexo");
+                    ? "v8.10 \u00b7 FEMALE CHARACTER \u00b7 Created by Mexo"
+                    : "v8.10 \u00b7 JARVIS CHARACTER \u00b7 Created by Mexo");
             if (taglineView != null) taglineView.setText(female
                     ? "\u201CMain hamesha aapke saath hu, Mexo.\u201D"
                     : "\u201CThere are no strings on me.\u201D");
@@ -1457,7 +1485,7 @@ public class MainActivity extends Activity {
         searchBox.setChecked(googleSearchOn());
         box.addView(searchBox);
 
-        // v8.9: bahar ka shor kam + saaf screen + kami note + wake sachchai
+        // v8.10: bahar ka shor kam + saaf screen + kami note + wake sachchai
         CheckBox noiseBox = new CheckBox(this);
         noiseBox.setText("Noise kam karo (bahar ki awaaz kam sune)");
         noiseBox.setChecked(noiseReduceOn());
@@ -1707,6 +1735,15 @@ public class MainActivity extends Activity {
             startListening(true);
         });
         box.addView(micTest);
+        Button voiceTest = smallButton("🔊 Awaaz test karo (main bolunga)");
+        voiceTest.setOnClickListener(v -> {
+            if (settingsDialog[0] != null) settingsDialog[0].dismiss();
+            micMuted = true;
+            conversationMode = false;
+            reply("Mexo, awaaz aa rahi hai. Main "
+                    + characterDisplayName() + " hu, sab theek hai.");
+        });
+        box.addView(voiceTest);
 
         // v6.0: Accessibility auto-send + battery + Telegram bot post
         TextView v6Label = new TextView(this);
@@ -1772,7 +1809,7 @@ public class MainActivity extends Activity {
         box.addView(tgChannel);
 
         TextView charLabel = new TextView(this);
-        charLabel.setText("\nCharacter (v8.9)\nApp khulte hi female character pehle aati hai. "
+        charLabel.setText("\nCharacter (v8.10)\nApp khulte hi female character pehle aati hai. "
                 + "Switch button ya voice se badlo: \"Jarvis ko bulao\" / \"Zeno ko bulao\". "
                 + "Dono ki memory alag hai.");
         charLabel.setTextSize(13);
@@ -1788,7 +1825,7 @@ public class MainActivity extends Activity {
                 isFemaleCharacter() ? DualCharacter.MALE : DualCharacter.FEMALE, true));
         box.addView(charSwitchBtn);
         TextView aboutNote = new TextView(this);
-        aboutNote.setText("\nAbout\nJarvis + Zeno v8.9 (JARVIS system) — Created by Mexo.\n"
+        aboutNote.setText("\nAbout\nJarvis + Zeno v8.10 (JARVIS system) — Created by Mexo.\n"
                 + "Mujhe Mexo ne banaya hai, Sir. Main Mexo ka personal JARVIS hu.");
         aboutNote.setTextSize(13);
         aboutNote.setPadding(0, dp(10), 0, dp(4));
@@ -2114,19 +2151,23 @@ public class MainActivity extends Activity {
                             if (male3d != null) male3d.lipSeekChar(start);
                         });
                     }
-                    @Override public void onDone(String id) { utteranceFinished(); }
-                    @Override public void onError(String id) { utteranceFinished(); }
+                    @Override public void onDone(String id) { utteranceFinished(id); }
+                    @Override public void onError(String id) { utteranceFinished(id); }
                 });
             }
         });
     }
 
-    private void utteranceFinished() {
+    private void utteranceFinished(String id) {
+        // Stale callback (flush/stop/warmup wali purani boli): ignore.
+        // Yahi nayi boli ko beech me kaat kar loop banata tha.
+        if (!utterances.finish(id)) return;
         runOnUiThread(() -> {
+            pendingUtterances = utterances.size();
+            if (!utterances.isEmpty()) { refreshMicUi(); return; }
             if (femaleAvatar != null) femaleAvatar.utteranceDone();
             if (maleAvatar != null) maleAvatar.utteranceDone();
             if (male3d != null) male3d.utteranceDone();
-            if (pendingUtterances > 0) pendingUtterances--;
             if (pendingUtterances == 0) {
                 stopBargeInMonitor();
                 if (!listening && hudState == HudRingView.State.SPEAKING) {
@@ -2136,8 +2177,12 @@ public class MainActivity extends Activity {
                 if (conversationMode && !micMuted && !listening && !micTestMode
                         && (liveVoice == null || !liveVoice.isRunning())) {
                     uiHandler.postDelayed(() -> {
-                        if (conversationMode && !listening) startListening(false);
-                    }, 250);
+                        if (conversationMode && !micMuted && !listening
+                                && utterances.isEmpty()
+                                && (tts == null || !tts.isSpeaking())) {
+                            startListening(false);
+                        }
+                    }, 350);
                 }
             }
         });
@@ -2224,6 +2269,13 @@ public class MainActivity extends Activity {
 
     private void stopBargeInMonitor() {
         bargeInRunning = false;
+        // Recorder turant chhodo, warna recognizer ko mic busy milta hai.
+        AudioRecord rec = bargeInRecorder;
+        bargeInRecorder = null;
+        if (rec != null) {
+            try { rec.stop(); } catch (Exception ignored) { }
+            try { rec.release(); } catch (Exception ignored) { }
+        }
     }
 
     private double pcmLevel(byte[] pcm, int length) {
@@ -2248,6 +2300,7 @@ public class MainActivity extends Activity {
             higgsPlayer = null;
         }
         pendingUtterances = 0;
+        utterances.clear();
     }
 
     private void interruptAll() {
@@ -2316,12 +2369,23 @@ public class MainActivity extends Activity {
     private void speakLocal(String clean, String emotion) {
         if (ttsReady && tts != null) {
             applyEmotionVoice(emotion);
-            pendingUtterances = 1;
+            String uid = "jarvis-" + (++utteranceSeq);
+            utterances.begin(uid, true);
+            pendingUtterances = utterances.size();
             if (femaleAvatar != null) femaleAvatar.speakText(clean, true);
             if (maleAvatar != null) maleAvatar.speakText(clean, true);
             if (male3d != null) male3d.speakText(clean, true);
-            tts.speak(clean, TextToSpeech.QUEUE_FLUSH, null,
-                    "jarvis-" + (++utteranceSeq));
+            Bundle params = new Bundle();
+            params.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f);
+            params.putInt(TextToSpeech.Engine.KEY_PARAM_STREAM,
+                    AudioManager.STREAM_MUSIC);
+            int r = tts.speak(clean, TextToSpeech.QUEUE_FLUSH, params, uid);
+            if (r == TextToSpeech.ERROR) {
+                utterances.finish(uid);
+                pendingUtterances = utterances.size();
+                addLog("JARVIS", "Awaaz nahi nikli (TTS error). "
+                        + "Settings me Awaaz test dabao.");
+            }
             startBargeInMonitor();
         }
     }
@@ -2359,20 +2423,25 @@ public class MainActivity extends Activity {
         if (ttsReady && tts != null) {
             String clean = text.replaceAll("[*_#`]", "").trim();
             if (clean.isEmpty()) return;
-            if (first) pendingUtterances = 1;
-            else pendingUtterances++;
+            String uid = "jarvis-" + (++utteranceSeq);
+            utterances.begin(uid, first);
+            pendingUtterances = utterances.size();
             if (femaleAvatar != null) femaleAvatar.speakText(clean, first);
             if (maleAvatar != null) maleAvatar.speakText(clean, first);
             if (male3d != null) male3d.speakText(clean, first);
+            Bundle params = new Bundle();
+            params.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f);
+            params.putInt(TextToSpeech.Engine.KEY_PARAM_STREAM,
+                    AudioManager.STREAM_MUSIC);
             tts.speak(clean,
                     first ? TextToSpeech.QUEUE_FLUSH : TextToSpeech.QUEUE_ADD,
-                    null, "jarvis-" + (++utteranceSeq));
+                    params, uid);
             startBargeInMonitor();
         }
     }
 
     private void toggleListening() {
-        // v8.9 mic toggle: sunte/bolte waqt dabao = MUTE, mute par dabao
+        // v8.10 mic toggle: sunte/bolte waqt dabao = MUTE, mute par dabao
         // = sunna shuru + reply. Haalat button par saaf dikhti hai.
         V89Engine.MicState next = V89Engine.micTap(
                 micMuted && !listening ? V89Engine.MicState.MUTED : micState());
@@ -2392,6 +2461,8 @@ public class MainActivity extends Activity {
         }
         micMuted = false;
         conversationMode = true;
+        emptyStreak = 0;
+        SystemService.pauseWakeListening();
         stopSpeaking();
         refreshMicUi();
         startListening(false);
@@ -2428,6 +2499,7 @@ public class MainActivity extends Activity {
             return;
         }
         micTriedOnDevice = false;
+        SystemService.pauseWakeListening();
         stopSpeaking();
         requestMicAudioFocus();
         micRetryUsed = false;
@@ -2545,11 +2617,15 @@ public class MainActivity extends Activity {
                     statusView.setText("Suna " + V89Engine.latencyLabel(heardMs)
                             + " me — jawab de raha hu");
                 }
-                if (heard.isEmpty()) {
-                    reply("Kuch suna nahi, Sir. MIC dabakar dobara bolo.");
+                if (heard.isEmpty() && !test) {
+                    handleEmptyHeard();
+                } else if (heard.isEmpty()) {
+                    showMicTestResult(null, lang);
                 } else if (test) {
+                    emptyStreak = 0;
                     showMicTestResult(heard, lang);
                 } else {
+                    emptyStreak = 0;
                     handleCommand(heard);
                 }
             }
@@ -2594,9 +2670,9 @@ public class MainActivity extends Activity {
             intent.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true);
         }
         // Tez reply: bolna rukte hi ~0.9s me jawab shuru.
-        intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 750);
-        intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 550);
-        intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 0);
+        intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, MicSupport.COMPLETE_SILENCE_MS);
+        intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, MicSupport.POSSIBLY_COMPLETE_SILENCE_MS);
+        intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, MicSupport.MINIMUM_LENGTH_MS);
         intent.putExtra(RecognizerIntent.EXTRA_PROMPT, "Bolo Sir, sun raha hoon");
         // UI turant Listening dikhaye, onReady ka intezaar nahi.
         listening = true;
@@ -2652,26 +2728,20 @@ public class MainActivity extends Activity {
             }, 350);
             return;
         }
-        // Baat-cheet mode me chuppi par dobara suno, popup kabhi nahi.
-        if ((continuousListening || conversationMode)
+        // v8.10: khaali/busy/server galti par error BOLNA band.
+        // Pehle yahi "kuch suna nahi" bol-bol kar loop banta tha aur
+        // user ki awaaz usi me dab jaati thi. Chup dobara suno;
+        // 3 baar khaali rahe to ek baar bolkar mic band kar do.
+        if (!micTestMode && (conversationMode || continuousListening)
                 && (error == SpeechRecognizer.ERROR_NO_MATCH
-                || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT)
-                && !heardSpeech) {
+                || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
+                || error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY
+                || error == SpeechRecognizer.ERROR_SERVER
+                || error == SpeechRecognizer.ERROR_SERVER_DISCONNECTED
+                || error == SpeechRecognizer.ERROR_AUDIO
+                || error == SpeechRecognizer.ERROR_CLIENT)) {
             stopUiListening();
-            uiHandler.postDelayed(() -> {
-                if ((continuousListening || conversationMode) && !micMuted && !listening) {
-                    startListening(false);
-                }
-            }, 500);
-            return;
-        }
-        if (continuousListening
-                && (error == SpeechRecognizer.ERROR_NO_MATCH
-                || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT)) {
-            stopUiListening();
-            uiHandler.postDelayed(() -> {
-                if (continuousListening && !micMuted && !listening) startListening(false);
-            }, 600);
+            handleEmptyHeard();
             return;
         }
         // Ek auto-retry: busy/audio/client/no-match par.
@@ -2713,6 +2783,32 @@ public class MainActivity extends Activity {
             return;
         }
         reply(MicSupport.errorMessage(error));
+    }
+
+    /** Khaali suna: 2 baar chup dobara suno, teesri baar ek hint + band. */
+    private void handleEmptyHeard() {
+        emptyStreak++;
+        if (MicSupport.emptyResultAction(emptyStreak) == 0
+                && (conversationMode || continuousListening)
+                && !micMuted) {
+            statusView.setText("Listening... bolo Sir 🎤");
+            uiHandler.postDelayed(() -> {
+                if ((conversationMode || continuousListening)
+                        && !micMuted && !listening
+                        && (tts == null || !tts.isSpeaking())) {
+                    startListening(false);
+                }
+            }, 450);
+            return;
+        }
+        // Teesri baar bhi khaali: ek hi baar bolo, phir mic saaf band.
+        emptyStreak = 0;
+        conversationMode = false;
+        continuousListening = false;
+        micMuted = true;
+        refreshMicUi();
+        reply("Kuch suna nahi, Sir. MIC dabakar phone ke paas bolo, "
+                + "main sununga.");
     }
 
     private void showMicTestResult(String heard, String lang) {
@@ -2901,7 +2997,7 @@ public class MainActivity extends Activity {
                 }
             }
 
-            // v8.9 LIVE screen kaam: browser search saamne dikhe, phir
+            // v8.10 LIVE screen kaam: browser search saamne dikhe, phir
             // usi browser me pehla kholo/scroll/back/tab — sunna jaari.
             if (handleLiveCommand(cmd)) return;
 
