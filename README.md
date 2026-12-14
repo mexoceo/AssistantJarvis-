@@ -3,6 +3,17 @@
 Mexo ka personal JARVIS assistant — **phone ke liye bhi, PC ke liye bhi.**
 Hinglish samajhta hai, gehri **male** awaaz me bolta hai, sab kuch free hai.
 
+## v8.6 — Jarvis character sahi
+
+Jarvis ab reactor ring/cartoon polygon face nahi hai. Phone + PC dono
+par apni banayi mardana holographic image hai: mazboot jabda, laal
+glow aankhein, armor kandhe, crimson/narangi HUD. Bolne par asal
+honth/jabda awaaz ke hisaab se hilta hai (alag lip nahi), aankh
+jhapakti hai, halki sir harkat aur bhaunh bhaav hai. Male mode me
+title JARVIS, switch "Zeno ko bulao", SYSTEM ON — HEY ULTRON,
+new/classic dono character me. Preview: Jarvis-Preview.png,
+Jarvis-Lips-Demo.mp4 (demo, asal recording nahi).
+
 ## v8.5 — Lips glitch fix + jeevant chehra
 
 Lips ka glitch gaya: seam par naram smoothstep falloff (kaali seedhi

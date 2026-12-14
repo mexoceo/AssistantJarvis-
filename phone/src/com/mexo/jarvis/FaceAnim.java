@@ -1,16 +1,35 @@
 package com.mexo.jarvis;
 
 /**
- * Zeno ka jeevant chehra: aankh jhapakna, halki sir harkat, saans,
- * baalon ki chamak, bhaunh ka bhaav, kabhi-kabhi halki muskurahat.
- * Sab bahut halka/natural — asal image ke pixels hi warp hote hain,
- * alag aankh/chehra chipkaya nahi jata.
- * Aankh naap (760x828 grid): bayein aankh beech x=38.5%, dayein 63%,
- * aankh rekha y=54.5%, bhaunh y=47.5%.
+ * Jeevant chehra (Zeno aur Jarvis dono): aankh jhapakna, halki sir
+ * harkat, saans, chamak, bhaunh ka bhaav, kabhi-kabhi halki
+ * muskurahat. Sab bahut halka/natural — asal image ke pixels hi warp
+ * hote hain, alag aankh/chehra chipkaya nahi jata.
+ *
+ * Aankh naap (760x828 grid): Zeno bayein x=38.5%, dayein 63%,
+ * rekha y=54.5%, bhaunh y=47.5%. Jarvis bayein x=39.5%, dayein
+ * 60.5%, rekha y=38.3%, bhaunh y=34.8%.
  */
 public final class FaceAnim {
-    public static final float EYE_L_X = 0.385f, EYE_R_X = 0.630f;
-    public static final float EYE_Y = 0.545f, BROW_Y = 0.475f;
+    /** Ek character ke chehre ki naap (image ke hisaab se 0..1). */
+    public static final class Geometry {
+        public final float eyeLX, eyeRX, eyeY, browY;
+        public final MouthWarp.Geometry mouth;
+        public Geometry(float eyeLX, float eyeRX, float eyeY, float browY,
+                        MouthWarp.Geometry mouth) {
+            this.eyeLX = eyeLX; this.eyeRX = eyeRX;
+            this.eyeY = eyeY; this.browY = browY; this.mouth = mouth;
+        }
+    }
+
+    public static final Geometry ZENO = new Geometry(
+            0.385f, 0.630f, 0.545f, 0.475f, MouthWarp.ZENO);
+    public static final Geometry JARVIS = new Geometry(
+            0.395f, 0.605f, 0.383f, 0.348f, MouthWarp.JARVIS);
+
+    // Purane Zeno constants (tests/compat) — bilkul wahi values.
+    public static final float EYE_L_X = ZENO.eyeLX, EYE_R_X = ZENO.eyeRX;
+    public static final float EYE_Y = ZENO.eyeY, BROW_Y = ZENO.browY;
     private FaceAnim() { }
 
     private static final double[] BLINK_GAPS = {3.7, 4.6, 2.9, 5.2, 3.4, 4.1};
@@ -26,7 +45,7 @@ public final class FaceAnim {
             if (t < start + gap) {
                 double local = t - start;
                 float b = blinkPulse(local);
-                if (i == 2) b = Math.max(b, blinkPulse(local - 0.34)); // kabhi dohari jhapak
+                if (i == 2) b = Math.max(b, blinkPulse(local - 0.34));
                 return b;
             }
             start += gap;
@@ -55,7 +74,7 @@ public final class FaceAnim {
         return (float) (1.0 + 0.010 * Math.sin(tSec * 1.15));
     }
 
-    /** Baalon ki chamak ki patti kahan hai (0..1, dheere behti hai). */
+    /** Chamak ki patti kahan hai (0..1, dheere behti hai). */
     public static float shimmerPhase(double tSec) {
         double p = (tSec * 0.07) % 1.4;
         return (float) (p - 0.2);
@@ -81,24 +100,28 @@ public final class FaceAnim {
     }
 
     /** Aankh/bhaunh/muskurahat warp: neeche hilna (unchai ka hissa). */
-    public static float dyFrac(float x, float y, float blink, float brow, float smile) {
+    public static float dyFrac(Geometry g, float x, float y,
+                               float blink, float brow, float smile) {
         double dy = 0;
-        // Aankh jhapak: upar ki palak neeche, neeche ki upar — rekha par milein
-        for (float ex : new float[]{EYE_L_X, EYE_R_X}) {
-            dy += (EYE_Y - y) * 0.82 * blink * gauss(x, y, ex, EYE_Y, 0.048, 0.030);
-            // Bhaunh uthna
-            dy -= 0.0045 * brow * gauss(x, y, ex, BROW_Y, 0.062, 0.022);
+        for (float ex : new float[]{g.eyeLX, g.eyeRX}) {
+            dy += (g.eyeY - y) * 0.82 * blink * gauss(x, y, ex, g.eyeY, 0.048, 0.030);
+            dy -= 0.0045 * brow * gauss(x, y, ex, g.browY, 0.062, 0.022);
         }
-        // Muskurahat: honth ke kone halke upar
-        dy -= 0.006 * smile * gauss(x, y, 0.388, MouthWarp.SEAM_Y, 0.032, 0.020);
-        dy -= 0.006 * smile * gauss(x, y, 0.622, MouthWarp.SEAM_Y, 0.032, 0.020);
+        dy -= 0.006 * smile * gauss(x, y, g.mouth.cornerL(), g.mouth.seamY, 0.032, 0.020);
+        dy -= 0.006 * smile * gauss(x, y, g.mouth.cornerR(), g.mouth.seamY, 0.032, 0.020);
         return (float) dy;
+    }
+    public static float dyFrac(float x, float y, float blink, float brow, float smile) {
+        return dyFrac(ZENO, x, y, blink, brow, smile);
     }
 
     /** Muskurahat me kone halke bahar (chaudai ka hissa). */
-    public static float dxFrac(float x, float y, float smile) {
-        double dx = -0.003 * smile * gauss(x, y, 0.388, MouthWarp.SEAM_Y, 0.032, 0.020)
-                    + 0.003 * smile * gauss(x, y, 0.622, MouthWarp.SEAM_Y, 0.032, 0.020);
+    public static float dxFrac(Geometry g, float x, float y, float smile) {
+        double dx = -0.003 * smile * gauss(x, y, g.mouth.cornerL(), g.mouth.seamY, 0.032, 0.020)
+                    + 0.003 * smile * gauss(x, y, g.mouth.cornerR(), g.mouth.seamY, 0.032, 0.020);
         return (float) dx;
+    }
+    public static float dxFrac(float x, float y, float smile) {
+        return dxFrac(ZENO, x, y, smile);
     }
 }

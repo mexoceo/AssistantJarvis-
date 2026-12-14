@@ -1,6 +1,36 @@
-# JARVIS v8.5 — Test Report
+# JARVIS v8.6 — Test Report
 
 Mexo ki shart: pehle proper test, phir APK. Ye report wahi hai.
+
+## v8.6 Jarvis character sahi
+
+- Pehle galat: phone male = reactor ring + cartoon polygon face
+  (grill jaisa munh), title ULTRON, new/classic + TERMINATE sirf
+  female mode me; PC male = mesh/reactor HUD, Zeno jaisa character
+  panel/status/switch nahi tha.
+- Ab: apni banayi mardana holographic image (mazboot jabda, laal
+  glow aankhein, armor kandhe, crimson/narangi HUD) phone
+  `res/drawable-nodpi/jarvis.jpg` + PC `core/jarvis.jpg`, dono ek
+  jaisi. Grid naap: honth kone x=40%/60%, seam y=57%, thuddi
+  y=68.3%; aankh x=39.5%/60.5%, y=38.3%, bhaunh y=34.8%.
+- Bolne par asal honth/jabda warp (alag lip nahi), TTS range sync
+  phone par, PC par asal audio viseme + text timeline; aankh
+  jhapak/glow pulse, halki sir harkat, bhaunh bhaav, scanline,
+  reactor ring. MouthWarp/FaceAnim geometry Zeno+Jarvis dono ke
+  liye, Zeno values bilkul barkarar.
+- Layout: title JARVIS, v8.6 subtitle, male mode switch
+  "Zeno ko bulao", SYSTEM ON — HEY ULTRON, new/classic +
+  TERMINATE dono character me; PC par ⇄ ZENO switch, classic se
+  purana mesh/reactor HUD, new se character panel.
+- Preview Jarvis-Preview.png + Jarvis-Lips-Demo.mp4 (8.5s, DEMO
+  label, bina awaaz — gTTS nahi mila; lips asal timeline par).
+  Frames + honth zoom khud dekh ke verify: chehra saaf, blob nahi,
+  alag lip nahi, blink dikhta hai.
+- Naye test: Java TestV11 16 + PC test_pc_jarvis 23.
+  Kul 543 pass, 0 fail. PC py_compile 67/67.
+- Build v8.6 versionCode 19, APK 496,440 bytes, apksigner v2/v3
+  PASS, wahi keystore. PC zip 7,677,323 bytes, 99 files,
+  jarvis.jpg andar, config key khaali, Ankit zero.
 
 ## v8.5 Lips glitch fix + jeevant chehra
 
@@ -78,9 +108,11 @@ Mexo ki shart: pehle proper test, phir APK. Ye report wahi hai.
 | PC v7 (dual character) | 19 | 0 |
 | Java v9 (Zeno personality) | 20 | 0 |
 | PC Zeno (personality+layout) | 48 | 0 |
-| Java v10 (lip-sync+warp) | 19 | 0 |
-| PC lip-sync+warp | 20 | 0 |
-| **Kul** | **484** | **0** |
+| Java v10 (lip-sync+warp) | 29 | 0 |
+| PC lip-sync+warp | 30 | 0 |
+| Java v11 (Jarvis character) | 16 | 0 |
+| PC Jarvis character | 23 | 0 |
+| **Kul** | **543** | **0** |
 
 Chalao: `bash tests/run_tests.sh`
 
