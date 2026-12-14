@@ -3,6 +3,15 @@
 Mexo ka personal JARVIS assistant — **phone ke liye bhi, PC ke liye bhi.**
 Hinglish samajhta hai, gehri **male** awaaz me bolta hai, sab kuch free hai.
 
+## v8.2 — Zeno ki asal holographic image
+
+Blob silhouette hata di. Zeno ab apni banayi cyan holographic ladki ki
+image hai (saaf chehra, lambe baal dono taraf, gardan-kandhe) — phone
+par `res/drawable-nodpi/zeno.jpg`, PC par `core/zeno.jpg`, dono jagah
+ek jaisi, scanline/glow animation ke saath. Phone fixes: ZENO naam
+status bar se nahi takrata, READY chip ek line me, version v8.2,
+female mode me SYSTEM ON — HEY ZENO.
+
 ## v8.1 — Zeno: naam + personality + layout fix
 
 Female ka naam ab **Zeno** hai (purana default naam khud Zeno me badal

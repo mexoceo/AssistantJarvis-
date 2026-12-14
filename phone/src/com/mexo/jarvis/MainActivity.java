@@ -329,7 +329,7 @@ public class MainActivity extends Activity {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(BG);
-        root.setPadding(dp(12), dp(12), dp(12), dp(14));
+        root.setPadding(dp(12), dp(42), dp(12), dp(14)); // status bar se takraye nahi
         outer.addView(root);
 
         // Header: arc mark, name, version, setup/controls, state chip, clock.
@@ -356,7 +356,7 @@ public class MainActivity extends Activity {
         titleBox.addView(title);
         TextView subtitle = new TextView(this);
         subtitleView = subtitle;
-        subtitle.setText("v8.0 · PC MIRROR · Created by Mexo");
+        subtitle.setText("v8.2 · PC MIRROR · Created by Mexo");
         subtitle.setTextColor(MUTED);
         subtitle.setTextSize(10);
         subtitle.setTypeface(Typeface.MONOSPACE);
@@ -405,11 +405,12 @@ public class MainActivity extends Activity {
         stateChip = new TextView(this);
         stateChip.setText("● READY");
         stateChip.setTextColor(accentColor());
-        stateChip.setTextSize(12);
+        stateChip.setTextSize(11);
+        stateChip.setSingleLine(true);
         stateChip.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
         stateChip.setGravity(Gravity.CENTER);
         stateChip.setBackground(panelBg());
-        stateChip.setPadding(dp(12), dp(10), dp(12), dp(10));
+        stateChip.setPadding(dp(6), dp(10), dp(6), dp(10));
         LinearLayout.LayoutParams chipLp = new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
         chipLp.leftMargin = dp(8);
@@ -429,7 +430,7 @@ public class MainActivity extends Activity {
         // Centre HUD: male reactor/face ya female avatar (v7 dual).
         android.widget.FrameLayout hudBox = new android.widget.FrameLayout(this);
         LinearLayout.LayoutParams hudBoxLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(320));
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(340));
         hudBoxLp.topMargin = dp(8);
         hudBox.setLayoutParams(hudBoxLp);
         hudRing = new HudRingView(this);
@@ -1054,8 +1055,8 @@ public class MainActivity extends Activity {
             if (titleView != null) titleView.setText(female
                     ? femaleName().toUpperCase(Locale.ROOT) : "ULTRON");
             if (subtitleView != null) subtitleView.setText(female
-                    ? "v7.0 \u00b7 FEMALE CHARACTER \u00b7 Created by Mexo"
-                    : "v7.0 \u00b7 JARVIS SYSTEM \u00b7 Created by Mexo");
+                    ? "v8.2 \u00b7 FEMALE CHARACTER \u00b7 Created by Mexo"
+                    : "v8.2 \u00b7 JARVIS SYSTEM \u00b7 Created by Mexo");
             if (taglineView != null) taglineView.setText(female
                     ? "\u201CMain hamesha aapke saath hu, Mexo.\u201D"
                     : "\u201CThere are no strings on me.\u201D");
@@ -1622,7 +1623,7 @@ public class MainActivity extends Activity {
                 isFemaleCharacter() ? DualCharacter.MALE : DualCharacter.FEMALE, true));
         box.addView(charSwitchBtn);
         TextView aboutNote = new TextView(this);
-        aboutNote.setText("\nAbout\nULTRON + Zeno v8.1 (JARVIS system) — Created by Mexo.\n"
+        aboutNote.setText("\nAbout\nULTRON + Zeno v8.2 (JARVIS system) — Created by Mexo.\n"
                 + "Mujhe Mexo ne banaya hai, Sir. Main Mexo ka personal JARVIS hu.");
         aboutNote.setTextSize(13);
         aboutNote.setPadding(0, dp(10), 0, dp(4));
@@ -5646,7 +5647,9 @@ public class MainActivity extends Activity {
     private void refreshSystemButton() {
         if (systemButton != null) {
             systemButton.setText(systemOn()
-                    ? "■ SYSTEM OFF KARO" : "● SYSTEM ON — HEY ULTRON");
+                    ? "■ SYSTEM OFF KARO"
+                    : (isFemaleCharacter() ? "● SYSTEM ON — HEY ZENO"
+                            : "● SYSTEM ON — HEY ULTRON"));
         }
     }
 

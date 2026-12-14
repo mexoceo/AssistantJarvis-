@@ -1,6 +1,16 @@
-# JARVIS v8.1 — Test Report
+# JARVIS v8.2 — Test Report
 
 Mexo ki shart: pehle proper test, phir APK. Ye report wahi hai.
+
+## v8.2 Zeno image
+
+- Blob silhouette hata ke asal holographic ladki image (apni banayi,
+  reel copy nahi) phone + PC dono par, preview Zeno-Preview.png khud
+  dekh ke verify: poora chehra, baal dono taraf, blob nahi.
+- Phone: status bar padding, READY ek line, v8.2 subtitle, female
+  mode SYSTEM ON — HEY ZENO (refreshSystemButton fix).
+- Build v8.2 versionCode 15, APK 312,042 bytes, apksigner v2/v3 PASS.
+- Kul test 445 pass, 0 fail (neeche wali table).
 
 ## Numbers (sab pass, 0 fail)
 
