@@ -5,6 +5,7 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..",
                                 "pc-full", "Mexo-JARVIS-PC-Full"))
 from core.lipsync import LipSync, fallback
+from core import mouthwarp
 
 passed = failed = 0
 
@@ -49,7 +50,17 @@ hud = open(os.path.join(os.path.dirname(__file__), "..", "pc-full",
            encoding="utf-8").read()
 ok("_draw_mouth" in hud and "push_visemes" in hud and "speak_text" in hud,
    "zeno_hud lip wiring")
-ok("MOUTH_Y = 0.500, 0.733" in hud or "0.733" in hud, "mouth jagah set")
+ok("mouthwarp" in hud and "0.733" not in hud, "alag lip overlay gaya, warp aaya")
+# Asal honth naap (grid se): kone 38.8/62.2, seam 75.8
+ok(abs(mouthwarp.MOUTH_X - 0.505) < 0.002, "honth beech x=50.5%")
+ok(abs(mouthwarp.SEAM_Y - 0.758) < 0.002, "seam y=75.8%")
+ok(abs(mouthwarp.MOUTH_W - 0.234) < 0.004, "honth chaudai 23.4%")
+ok(mouthwarp.dy_frac(0.505, 0.70, 0.88) == 0.0, "seam se upar nahi hilta")
+ok(mouthwarp.dy_frac(0.505, 0.765, 0.88) > mouthwarp.dy_frac(0.505, 0.86, 0.88) > 0,
+   "neeche honth zyada, thuddi kam hilti")
+ok(mouthwarp.dy_frac(0.505, 0.765, 0.88) > mouthwarp.dy_frac(0.35, 0.765, 0.88),
+   "beech zyada, kinara kam hilta")
+ok(mouthwarp.dy_frac(0.505, 0.765, 0.0) == 0.0, "band haalat me warp zero")
 ui = open(os.path.join(os.path.dirname(__file__), "..", "pc-full",
                        "Mexo-JARVIS-PC-Full", "ui.py"), encoding="utf-8").read()
 ok("_zeno_hud.push_visemes" in ui and "def speak_text" in ui, "ui lip routing")

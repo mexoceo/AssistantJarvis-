@@ -23,9 +23,8 @@ public class FemaleAvatarView extends View {
     private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private Bitmap zenoBitmap;
 
-    // ---- Lip-sync: Zeno bole to honth awaaz ke hisaab se hilein ----
-    // Image (760x828) me honth ki jagah, preview se naap kar rakhi hai.
-    private static final float MOUTH_X = 0.500f, MOUTH_Y = 0.733f, MOUTH_W = 0.128f;
+    // ---- Lip-sync: Zeno bole to asal honth awaaz ke hisaab se hilein ----
+    // Asal honth ki naap MouthWarp me hai (grid se naapi hui).
     private final java.util.ArrayDeque<LipSync> lipQueue = new java.util.ArrayDeque<>();
     private LipSync lipCurrent = null;
     private float mouthOpen = 0f, mouthWide = 0f;   // smooth ki hui asal haalat
@@ -86,66 +85,63 @@ public class FemaleAvatarView extends View {
     }
 
     /**
-     * Honth par munh ka overlay: khulna-band hona LipSync se aata hai.
-     * Band haalat me kuch nahi banta — asal image ke honth hi dikhte hain.
+     * Asal honth hi hilte hain: neeche wale honth + jabde ke asal pixels
+     * grid cells me warp hokar neeche jate hain, beech me halka andhera
+     * munh khulta hai. Alag lip/overlay nahi banta; band haalat me image
+     * bilkul asal jaisi rehti hai.
      */
     private void drawMouth(Canvas c, float dx, float dy, float dw, float dh, long now) {
         float[] target = mouthTarget(now);
-        // Smooth harkat: khulna tez, band hona thoda dheere (asal munh jaisa)
         float kOpen = target[0] > mouthOpen ? 0.55f : 0.42f;
         mouthOpen += (target[0] - mouthOpen) * kOpen;
         mouthWide += (target[1] - mouthWide) * 0.45f;
         float o = Math.max(0f, Math.min(0.88f, mouthOpen));
-        if (o < 0.03f) return;
-        float mx = dx + MOUTH_X * dw;
-        float my = dy + MOUTH_Y * dh;
-        float mw = MOUTH_W * dw * (1f + 0.22f * mouthWide);
-        float ch = mw * 0.40f * o;                    // munh ki unchai
+        if (o < 0.03f || zenoBitmap == null) return;
+        float mx = dx + MouthWarp.MOUTH_X * dw;
+        float seam = dy + MouthWarp.SEAM_Y * dh;
+        float mw = MouthWarp.MOUTH_W * dw;
+        float drop = o * MouthWarp.MAX_DROP * dh;
 
-        // Asal honth halke dhako taaki dohra munh na lage
-        p.setStyle(Paint.Style.FILL);
-        p.setColor(Color.argb((int) (150 * Math.min(1f, o * 1.7f)), 150, 205, 230));
-        c.drawOval(new RectF(mx - mw * 0.58f, my - mw * 0.20f,
-                mx + mw * 0.58f, my + mw * 0.34f), p);
-
-        // Munh ke andar ka andhera hissa
+        // Munh ke andar ka andhera — sirf asal honthon ke beech
+        float half = mw * 0.405f * (1f + 0.08f * mouthWide);
         Path cavity = new Path();
-        cavity.moveTo(mx - mw / 2f, my);
-        cavity.quadTo(mx, my - ch * 0.44f, mx + mw / 2f, my);
-        cavity.quadTo(mx, my + ch * 1.9f, mx - mw / 2f, my);
+        for (int i = 0; i <= 24; i++) {
+            float t = i / 24f;
+            float x = mx - half + 2f * half * t;
+            float y = seam - (1f - (float) Math.sin(Math.PI * t)) * 0.007f * dh;
+            if (i == 0) cavity.moveTo(x, y); else cavity.lineTo(x, y);
+        }
+        for (int i = 24; i >= 0; i--) {
+            float t = i / 24f;
+            float x = mx - half + 2f * half * t;
+            float y = seam + drop * 0.92f
+                    * (float) Math.pow(Math.sin(Math.PI * t), 0.75);
+            cavity.lineTo(x, y);
+        }
         cavity.close();
-        p.setColor(Color.argb(242, 3, 18, 32));
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(Color.argb(200, 8, 30, 44));
         c.drawPath(cavity, p);
 
-        // Jeebh ki halki jhalak (zyada khulne par)
-        if (o > 0.42f) {
-            p.setColor(Color.argb(85, 165, 95, 125));
-            float th = ch * 0.34f;
-            c.drawOval(new RectF(mx - mw * 0.30f, my + ch * 0.95f - th,
-                    mx + mw * 0.30f, my + ch * 0.95f + th * 0.4f), p);
+        // Asal neeche-honth/jabde ke pixels warp karo (chhote grid cells)
+        int bw = zenoBitmap.getWidth(), bh = zenoBitmap.getHeight();
+        float stepX = 0.011f, stepY = 0.005f;
+        for (float fy = MouthWarp.SEAM_Y; fy < 0.905f; fy += stepY) {
+            for (float fx = 0.30f; fx < 0.71f; fx += stepX) {
+                float cxF = fx + stepX / 2f, cyF = fy + stepY / 2f;
+                float ddy = MouthWarp.dyFrac(cxF, cyF, o) * dh;
+                float ddx = MouthWarp.dxFrac(cxF, cyF, mouthWide) * dw;
+                if (Math.abs(ddy) < 0.15f && Math.abs(ddx) < 0.15f) continue;
+                float stretch = (MouthWarp.dyFrac(cxF, fy + stepY, o)
+                        - MouthWarp.dyFrac(cxF, fy, o)) * dh;
+                Rect src = new Rect((int) (fx * bw), (int) (fy * bh),
+                        (int) ((fx + stepX) * bw) + 1, (int) ((fy + stepY) * bh) + 1);
+                RectF dst = new RectF(dx + fx * dw + ddx, dy + fy * dh + ddy,
+                        dx + (fx + stepX) * dw + ddx + 1f,
+                        dy + (fy + stepY) * dh + ddy + stretch + 1f);
+                c.drawBitmap(zenoBitmap, src, dst, p);
+            }
         }
-        // Upar ke daant ki patli patti
-        if (o > 0.22f) {
-            p.setColor(Color.argb(185, 225, 248, 255));
-            float th = Math.min(ch * 0.30f, mw * 0.10f);
-            c.drawOval(new RectF(mx - mw * 0.34f, my - ch * 0.16f,
-                    mx + mw * 0.34f, my - ch * 0.16f + th), p);
-        }
-        // Honth ki rekhaein
-        p.setStyle(Paint.Style.STROKE);
-        p.setStrokeCap(Paint.Cap.ROUND);
-        p.setStrokeWidth(Math.max(1.6f, mw * 0.022f));
-        p.setColor(Color.argb(190, 255, 190, 205));
-        Path upper = new Path();
-        upper.moveTo(mx - mw / 2f, my);
-        upper.quadTo(mx, my - ch * 0.44f - 1f, mx + mw / 2f, my);
-        c.drawPath(upper, p);
-        p.setColor(Color.argb(175, 255, 170, 195));
-        Path lower = new Path();
-        lower.moveTo(mx - mw / 2f, my);
-        lower.quadTo(mx, my + ch * 1.9f + 1f, mx + mw / 2f, my);
-        c.drawPath(lower, p);
-        p.setStyle(Paint.Style.FILL);
     }
 
     @Override protected void onDraw(Canvas c) {

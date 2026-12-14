@@ -11,6 +11,7 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..",
                                 "pc-full", "Mexo-JARVIS-PC-Full"))
 from core.lipsync import LipSync
+from core import mouthwarp
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 ROOT = os.path.join(os.path.dirname(__file__), "..")
@@ -21,7 +22,6 @@ os.makedirs(WORK, exist_ok=True)
 
 TEXT = ("Mexo, main tumhari Zeno hu. Aaj tum bahut thak gaye ho na? "
         "Pehle paani piyo, main yahin hu, tumhare paas.")
-MX, MY, MW = 0.500, 0.733, 0.128
 FPS = 30
 
 
@@ -35,40 +35,47 @@ def font(size, bold=True):
 
 
 def draw_mouth(img, o, wide):
-    """Phone/PC jaisa hi mouth overlay (wahi naap, wahi rang)."""
+    """Phone/PC jaisa hi asal-honth warp: neeche-honth/jabde ke asal
+    pixels grid cells me neeche hilte hain, alag lip nahi banta."""
     if o < 0.03:
         return img
     img = img.convert("RGBA")
+    base = img.copy()
     W, H = img.size
-    mx, my = MX * W, MY * H
-    mw = MW * W * (1 + 0.22 * wide)
-    ch = mw * 0.40 * o
-    layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    d = ImageDraw.Draw(layer)
-    d.ellipse([mx - mw * 0.58, my - mw * 0.20, mx + mw * 0.58, my + mw * 0.34],
-              fill=(150, 205, 230, int(150 * min(1.0, o * 1.7))))
-    img.alpha_composite(layer.filter(ImageFilter.GaussianBlur(7)))
-    d = ImageDraw.Draw(img, "RGBA")
-    pts = [(mx - mw / 2 + mw * i / 20, my - math.sin(math.pi * i / 20) * ch * 0.22)
-           for i in range(21)]
-    pts += [(mx - mw / 2 + mw * i / 20, my + math.sin(math.pi * i / 20) * ch * 0.95)
-            for i in range(20, -1, -1)]
-    d.polygon(pts, fill=(3, 18, 32, 242))
-    if o > 0.42:
-        th = ch * 0.34
-        d.ellipse([mx - mw * 0.30, my + ch * 0.95 - th,
-                   mx + mw * 0.30, my + ch * 0.95 + th * 0.4],
-                  fill=(165, 95, 125, 85))
-    if o > 0.22:
-        th = min(ch * 0.30, mw * 0.10)
-        d.ellipse([mx - mw * 0.34, my - ch * 0.16, mx + mw * 0.34,
-                   my - ch * 0.16 + th], fill=(225, 248, 255, 185))
-    upper = [(mx - mw / 2 + mw * i / 20, my - math.sin(math.pi * i / 20) * ch * 0.22 - 1)
-             for i in range(21)]
-    lower = [(mx - mw / 2 + mw * i / 20, my + math.sin(math.pi * i / 20) * ch * 0.95 + 1)
-             for i in range(21)]
-    d.line(upper, fill=(255, 190, 205, 190), width=2)
-    d.line(lower, fill=(255, 170, 195, 175), width=2)
+    mx, seam, mw = mouthwarp.MOUTH_X * W, mouthwarp.SEAM_Y * H, mouthwarp.MOUTH_W * W
+    drop = o * mouthwarp.MAX_DROP * H
+    cav = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    d = ImageDraw.Draw(cav)
+    half = mw * 0.405 * (1 + 0.08 * wide)
+    pts = [(mx - half + 2 * half * i / 24,
+            seam - (1 - math.sin(math.pi * i / 24)) * 0.007 * H)
+           for i in range(25)]
+    pts += [(mx - half + 2 * half * i / 24,
+             seam + drop * 0.92 * (math.sin(math.pi * i / 24) ** 0.75))
+            for i in range(24, -1, -1)]
+    d.polygon(pts, fill=(8, 30, 44, 200))
+    img.alpha_composite(cav.filter(ImageFilter.GaussianBlur(1.0)))
+    step_x, step_y = 0.011, 0.005
+    fy = mouthwarp.SEAM_Y
+    while fy < 0.905:
+        fx = 0.30
+        while fx < 0.71:
+            cx_f, cy_f = fx + step_x / 2, fy + step_y / 2
+            ddy = mouthwarp.dy_frac(cx_f, cy_f, o) * H
+            ddx = mouthwarp.dx_frac(cx_f, cy_f, wide) * W
+            if abs(ddy) >= 0.15 or abs(ddx) >= 0.15:
+                stretch = (mouthwarp.dy_frac(cx_f, fy + step_y, o)
+                           - mouthwarp.dy_frac(cx_f, fy, o)) * H
+                cell = base.crop((int(fx * W), int(fy * H),
+                                  int((fx + step_x) * W) + 1,
+                                  int((fy + step_y) * H) + 1))
+                nh = max(1, int(round(cell.height + stretch)))
+                if nh != cell.height:
+                    cell = cell.resize((cell.width, nh), Image.BILINEAR)
+                img.alpha_composite(cell, (int(round(fx * W + ddx)),
+                                           int(round(fy * H + ddy))))
+            fx += step_x
+        fy += step_y
     return img
 
 

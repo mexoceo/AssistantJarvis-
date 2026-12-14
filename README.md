@@ -3,6 +3,15 @@
 Mexo ka personal JARVIS assistant — **phone ke liye bhi, PC ke liye bhi.**
 Hinglish samajhta hai, gehri **male** awaaz me bolta hai, sab kuch free hai.
 
+## v8.4 — Asal honth warp (alag lip nahi)
+
+Mexo ne kaha overlay lip asal honthon se upar lag raha tha. Ab alag
+lip bilkul nahi banta: image ko grid se naapa (honth kone x 38.8%/62.2%,
+seam y 75.8%, chaudai 23.4%), aur neeche wale asal honth + jabde ke
+pixels hi grid warp se neeche hilte hain (MouthWarp.java /
+core/mouthwarp.py), beech me halka andhera munh khulta hai. Band
+haalat me chehra bilkul asal image jaisa.
+
 ## v8.3 — Zeno lip-sync
 
 Zeno bole to uske honth awaaz ke hisaab se hilte hain — vowel par

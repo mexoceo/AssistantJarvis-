@@ -1,6 +1,23 @@
-# JARVIS v8.3 — Test Report
+# JARVIS v8.4 — Test Report
 
 Mexo ki shart: pehle proper test, phir APK. Ye report wahi hai.
+
+## v8.4 Asal honth warp
+
+- Shikayat: overlay lip asal honthon se upar, dohra lip dikhta tha.
+  Wajah mili: purani naap y=73.3% chaudai 12.8% thi; grid se asal naap
+  kone x=38.8%/62.2% (beech 50.5%), seam y=75.8%, chaudai 23.4%,
+  thuddi 88.5% (760x828 image).
+- Fix: alag lip/teeth/tongue overlay hata diya. Neeche-honth + jabde
+  ke asal pixels grid cells me warp (MouthWarp.java / core/mouthwarp.py,
+  phone+PC+demo ek hi geometry), seam par sabse zyada hilna, thuddi tak
+  falloff, beech me sirf halka andhera cavity asal honthon ke beech.
+  Band haalat me koi overlay nishan nahi, asal image.
+- Preview Zeno-Lips-Demo.mp4 dobara (10.7s, DEMO label, bina awaaz):
+  band + khule frames khud dekh ke verify — alag lip nahi, asal honth
+  hi khul-band ho rahe hain, jagah sahi.
+- Naye test: Java warp 5 + PC warp 7. Kul 484 pass, 0 fail.
+- Build v8.4 versionCode 17, APK 316,138 bytes, apksigner v2/v3 PASS.
 
 ## v8.3 Zeno lip-sync
 
@@ -41,9 +58,9 @@ Mexo ki shart: pehle proper test, phir APK. Ye report wahi hai.
 | PC v7 (dual character) | 19 | 0 |
 | Java v9 (Zeno personality) | 20 | 0 |
 | PC Zeno (personality+layout) | 48 | 0 |
-| Java v10 (lip-sync) | 14 | 0 |
-| PC lip-sync | 13 | 0 |
-| **Kul** | **472** | **0** |
+| Java v10 (lip-sync+warp) | 19 | 0 |
+| PC lip-sync+warp | 20 | 0 |
+| **Kul** | **484** | **0** |
 
 Chalao: `bash tests/run_tests.sh`
 

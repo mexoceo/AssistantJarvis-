@@ -356,7 +356,7 @@ public class MainActivity extends Activity {
         titleBox.addView(title);
         TextView subtitle = new TextView(this);
         subtitleView = subtitle;
-        subtitle.setText("v8.3 · PC MIRROR · Created by Mexo");
+        subtitle.setText("v8.4 · PC MIRROR · Created by Mexo");
         subtitle.setTextColor(MUTED);
         subtitle.setTextSize(10);
         subtitle.setTypeface(Typeface.MONOSPACE);
@@ -1055,8 +1055,8 @@ public class MainActivity extends Activity {
             if (titleView != null) titleView.setText(female
                     ? femaleName().toUpperCase(Locale.ROOT) : "ULTRON");
             if (subtitleView != null) subtitleView.setText(female
-                    ? "v8.3 \u00b7 FEMALE CHARACTER \u00b7 Created by Mexo"
-                    : "v8.3 \u00b7 JARVIS SYSTEM \u00b7 Created by Mexo");
+                    ? "v8.4 \u00b7 FEMALE CHARACTER \u00b7 Created by Mexo"
+                    : "v8.4 \u00b7 JARVIS SYSTEM \u00b7 Created by Mexo");
             if (taglineView != null) taglineView.setText(female
                     ? "\u201CMain hamesha aapke saath hu, Mexo.\u201D"
                     : "\u201CThere are no strings on me.\u201D");
@@ -1623,7 +1623,7 @@ public class MainActivity extends Activity {
                 isFemaleCharacter() ? DualCharacter.MALE : DualCharacter.FEMALE, true));
         box.addView(charSwitchBtn);
         TextView aboutNote = new TextView(this);
-        aboutNote.setText("\nAbout\nULTRON + Zeno v8.3 (JARVIS system) — Created by Mexo.\n"
+        aboutNote.setText("\nAbout\nULTRON + Zeno v8.4 (JARVIS system) — Created by Mexo.\n"
                 + "Mujhe Mexo ne banaya hai, Sir. Main Mexo ka personal JARVIS hu.");
         aboutNote.setTextSize(13);
         aboutNote.setPadding(0, dp(10), 0, dp(4));

@@ -64,6 +64,16 @@ public class TestV10 {
         ok(new LipSync("").isEmpty(), "khaali text empty");
         ok(new LipSync(null).sample(0)[0] == 0f, "null text band");
 
+        // Asal honth warp naap (grid se): kone 38.8/62.2, seam 75.8
+        ok(Math.abs(com.mexo.jarvis.MouthWarp.MOUTH_X - 0.505f) < 0.002f, "honth beech x=50.5%");
+        ok(Math.abs(com.mexo.jarvis.MouthWarp.SEAM_Y - 0.758f) < 0.002f, "seam y=75.8%");
+        ok(Math.abs(com.mexo.jarvis.MouthWarp.MOUTH_W - 0.234f) < 0.004f, "honth chaudai 23.4%");
+        ok(com.mexo.jarvis.MouthWarp.dyFrac(0.505f, 0.70f, 0.88f) == 0f, "seam se upar nahi hilta");
+        ok(com.mexo.jarvis.MouthWarp.dyFrac(0.505f, 0.765f, 0.88f)
+                > com.mexo.jarvis.MouthWarp.dyFrac(0.505f, 0.86f, 0.88f)
+                && com.mexo.jarvis.MouthWarp.dyFrac(0.505f, 0.765f, 0f) == 0f,
+           "neeche honth zyada hilta, band me zero");
+
         System.out.println("TestV10: " + pass + " pass, " + fail + " fail");
         if (fail > 0) System.exit(1);
     }
