@@ -1,6 +1,21 @@
-# JARVIS v8.2 — Test Report
+# JARVIS v8.3 — Test Report
 
 Mexo ki shart: pehle proper test, phir APK. Ye report wahi hai.
+
+## v8.3 Zeno lip-sync
+
+- Zeno bole to honth awaaz ke hisaab se hilein, phone + PC dono par.
+  Text se viseme timeline (LipSync.java / core/lipsync.py): vowel par
+  bada khule, m/b/p par band, shabd/viram par rukna, i chaura, u gol.
+- Phone: TTS onRangeStart se lips asal bole ja rahe akshar par jump;
+  streaming line queue; Higgs file par bhi; live voice me natural
+  badalta pattern. Bolna band/sunna/sochna = lips band, shaant chehra.
+- PC: Gemini Live ke asal audio viseme frames Zeno tak bhi (ui.push_visemes
+  routing), TTS route par text timeline (ui.speak_text).
+- Preview Zeno-Lips-Demo.mp4 (10.8s, DEMO label, bina awaaz — TTS 429):
+  frames dekh ke verify, lips sahi jagah, khule-band badalta, chehra saaf.
+- Build v8.3 versionCode 16, APK 316,138 bytes, apksigner PASS.
+- Kul test 472 pass, 0 fail.
 
 ## v8.2 Zeno image
 
@@ -26,7 +41,9 @@ Mexo ki shart: pehle proper test, phir APK. Ye report wahi hai.
 | PC v7 (dual character) | 19 | 0 |
 | Java v9 (Zeno personality) | 20 | 0 |
 | PC Zeno (personality+layout) | 48 | 0 |
-| **Kul** | **445** | **0** |
+| Java v10 (lip-sync) | 14 | 0 |
+| PC lip-sync | 13 | 0 |
+| **Kul** | **472** | **0** |
 
 Chalao: `bash tests/run_tests.sh`
 

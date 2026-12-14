@@ -3,6 +3,13 @@
 Mexo ka personal JARVIS assistant — **phone ke liye bhi, PC ke liye bhi.**
 Hinglish samajhta hai, gehri **male** awaaz me bolta hai, sab kuch free hai.
 
+## v8.3 — Zeno lip-sync
+
+Zeno bole to uske honth awaaz ke hisaab se hilte hain — vowel par
+bada khulta hai, m/b/p par band, rukne par band. Phone par TTS ke
+saath sync, PC par asal audio frames + text timeline. Preview:
+Zeno-Lips-Demo.mp4 (demo, asal recording nahi).
+
 ## v8.2 — Zeno ki asal holographic image
 
 Blob silhouette hata di. Zeno ab apni banayi cyan holographic ladki ki

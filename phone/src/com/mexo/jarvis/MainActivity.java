@@ -356,7 +356,7 @@ public class MainActivity extends Activity {
         titleBox.addView(title);
         TextView subtitle = new TextView(this);
         subtitleView = subtitle;
-        subtitle.setText("v8.2 · PC MIRROR · Created by Mexo");
+        subtitle.setText("v8.3 · PC MIRROR · Created by Mexo");
         subtitle.setTextColor(MUTED);
         subtitle.setTextSize(10);
         subtitle.setTypeface(Typeface.MONOSPACE);
@@ -1055,8 +1055,8 @@ public class MainActivity extends Activity {
             if (titleView != null) titleView.setText(female
                     ? femaleName().toUpperCase(Locale.ROOT) : "ULTRON");
             if (subtitleView != null) subtitleView.setText(female
-                    ? "v8.2 \u00b7 FEMALE CHARACTER \u00b7 Created by Mexo"
-                    : "v8.2 \u00b7 JARVIS SYSTEM \u00b7 Created by Mexo");
+                    ? "v8.3 \u00b7 FEMALE CHARACTER \u00b7 Created by Mexo"
+                    : "v8.3 \u00b7 JARVIS SYSTEM \u00b7 Created by Mexo");
             if (taglineView != null) taglineView.setText(female
                     ? "\u201CMain hamesha aapke saath hu, Mexo.\u201D"
                     : "\u201CThere are no strings on me.\u201D");
@@ -1623,7 +1623,7 @@ public class MainActivity extends Activity {
                 isFemaleCharacter() ? DualCharacter.MALE : DualCharacter.FEMALE, true));
         box.addView(charSwitchBtn);
         TextView aboutNote = new TextView(this);
-        aboutNote.setText("\nAbout\nULTRON + Zeno v8.2 (JARVIS system) — Created by Mexo.\n"
+        aboutNote.setText("\nAbout\nULTRON + Zeno v8.3 (JARVIS system) — Created by Mexo.\n"
                 + "Mujhe Mexo ne banaya hai, Sir. Main Mexo ka personal JARVIS hu.");
         aboutNote.setTextSize(13);
         aboutNote.setPadding(0, dp(10), 0, dp(4));
@@ -1936,6 +1936,13 @@ public class MainActivity extends Activity {
                     @Override public void onStart(String id) {
                         if (!listening) setHudState(HudRingView.State.SPEAKING);
                     }
+                    @Override public void onRangeStart(String id, int start, int end, int frame) {
+                        // TTS bata raha hai kaunsa hissa bol raha hai:
+                        // Zeno ke lips wahi le jao, awaaz se sync rahenge.
+                        runOnUiThread(() -> {
+                            if (femaleAvatar != null) femaleAvatar.lipSeekChar(start);
+                        });
+                    }
                     @Override public void onDone(String id) { utteranceFinished(); }
                     @Override public void onError(String id) { utteranceFinished(); }
                 });
@@ -1945,6 +1952,7 @@ public class MainActivity extends Activity {
 
     private void utteranceFinished() {
         runOnUiThread(() -> {
+            if (femaleAvatar != null) femaleAvatar.utteranceDone();
             if (pendingUtterances > 0) pendingUtterances--;
             if (pendingUtterances == 0) {
                 stopBargeInMonitor();
@@ -2127,6 +2135,7 @@ public class MainActivity extends Activity {
         if (ttsReady && tts != null) {
             applyEmotionVoice(emotion);
             pendingUtterances = 1;
+            if (femaleAvatar != null) femaleAvatar.speakText(clean, true);
             tts.speak(clean, TextToSpeech.QUEUE_FLUSH, null,
                     "jarvis-" + (++utteranceSeq));
             startBargeInMonitor();
@@ -2139,6 +2148,7 @@ public class MainActivity extends Activity {
             higgsPlayer = new MediaPlayer();
             higgsPlayer.setDataSource(file.getAbsolutePath());
             higgsPlayer.setOnCompletionListener(mp -> {
+                if (femaleAvatar != null) femaleAvatar.utteranceDone();
                 setHudState(HudRingView.State.IDLE);
                 mp.release();
                 if (higgsPlayer == mp) higgsPlayer = null;
@@ -2148,6 +2158,7 @@ public class MainActivity extends Activity {
                 return true;
             });
             higgsPlayer.prepare();
+            if (femaleAvatar != null) femaleAvatar.speakText(fallbackText, true);
             setHudState(HudRingView.State.SPEAKING);
             higgsPlayer.start();
         } catch (Exception e) {
@@ -2162,6 +2173,7 @@ public class MainActivity extends Activity {
             if (clean.isEmpty()) return;
             if (first) pendingUtterances = 1;
             else pendingUtterances++;
+            if (femaleAvatar != null) femaleAvatar.speakText(clean, first);
             tts.speak(clean,
                     first ? TextToSpeech.QUEUE_FLUSH : TextToSpeech.QUEUE_ADD,
                     null, "jarvis-" + (++utteranceSeq));
