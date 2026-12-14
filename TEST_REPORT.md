@@ -1,6 +1,52 @@
-# JARVIS v8.6 — Test Report
+# JARVIS v8.7 — Test Report
 
 Mexo ki shart: pehle proper test, phir APK. Ye report wahi hai.
+
+## v8.7 3D character + final send + AI app automation
+
+- 3D: sir asal MediaPipe human face mesh (468 verts/898 tris) +
+  cranium/neck = 810 verts/1554 tris. Phone: res/raw/head3d.bin
+  (44,620 bytes, tools/make_head3d_asset.py), Head3D.java math +
+  Head3DView Canvas.drawVertices, chehre par zeno/jarvis image
+  texture UV (aankh/honth naap se), Zeno lambe baal 3D ribbon,
+  Jarvis armor plates + reactor glow, drag rotate (yaw/pitch seema),
+  chhodne par kendra wapas, bolte jabda (lip queue/TTS sync), aankh
+  glow/blink, scanline/particles, ~25fps halka mesh. NEW=3D,
+  CLASSIC=purana 2D image look.
+- PC: core/hud3d.py panel (HoloAvatar shaded mesh + head3d.py
+  baal/armor), mouse drag rotate (avatar drag_yaw/pitch), viseme/
+  text jabda (mouth_override), NEW=3D, CLASSIC=2D image panel.
+  PC par image texture nahi, shaded holographic mesh hai — limit saaf.
+- Preview 3D-Demo.mp4 (9s, DEMO label): dono sir ghumte hue, frames
+  dekh ke fix kiya — baal pehle chehre ke saamne aa rahe the (kona
+  galat), aankh glow bada tha, armor chauda tha; ab chehra saaf
+  pehchana jata hai, flat image nahi ghumti.
+- Final send: WhatsApp/Telegram/SMS/Instagram/email accessibility
+  type+Send khud. Confirm setting default ON ("bhej du?" voice
+  haan/na), Settings toggle + voice "bina confirm bhejo" /
+  "confirm karke bhejo".
+- Koi bhi app: naam se laga app dhundh ke kholo, na mile to Play
+  Store kholne ko poochho (haan/na).
+- AI prompt: AppAutomation parse ("open ChatGPT and create image
+  dog" -> "Create an image of dog, high quality, detailed"),
+  known packages (ChatGPT/Gemini/Claude/Perplexity/Copilot/Grok/
+  DeepSeek/Poe/Leonardo), accessibility generic input+Send/Generate
+  pehchan, image ho to download button dikhne tak wait (3 min) aur
+  batana. Login/CAPTCHA/OTP dikhe to ruk ke bolna.
+- Image download: download/save button, na mile long-press image,
+  phir bhi na ho accessibility screenshot boli folder me + saaf
+  batana. Download hui nayi image MediaStore se Pictures/<folder>
+  me copy, gallery me dikhti hai.
+- PC barabar: core/app_automation.py — AI site prompt ke saath
+  (?q= ChatGPT/Claude/Perplexity, baaki clipboard copy), Downloads
+  ki nayi image Pictures/<folder> me. Browser ke andar final send
+  PC par nahi hota — limit saaf.
+- Naye test: Java TestV12 18 (3D math) + TestV13 32 (automation
+  parse) + PC test_pc_3d 11 + test_pc_automation 9.
+  Kul 613 pass, 0 fail (Java 313 + PC 300).
+- Build v8.7 versionCode 20, wahi keystore, apksigner v2/v3 PASS.
+  Asal phone/PC par 3D look, drag, final send, AI app prompt aur
+  download Mexo ke device par confirm hoga (yahan device nahi).
 
 ## v8.6 Jarvis character sahi
 

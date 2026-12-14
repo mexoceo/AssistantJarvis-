@@ -3,6 +3,33 @@
 Mexo ka personal JARVIS assistant — **phone ke liye bhi, PC ke liye bhi.**
 Hinglish samajhta hai, gehri **male** awaaz me bolta hai, sab kuch free hai.
 
+## v8.7 — 3D character + final send + AI app automation
+
+Zeno aur Jarvis dono ab **asal 3D** me hain (NEW look): sir asal human
+face mesh hai (MediaPipe face model), phone par chehre par wahi image
+texture lagi hai, Zeno ke lambe baal aur Jarvis ke armor kandhe bhi 3D
+geometry hain. Sir dheere ghumta hai, **ungli/mouse drag karke ghumao**,
+bolte waqt jabda hilta hai, aankh glow. CLASSIC look me purana 2D
+image wala chehra bacha hai. Preview: 3D-Demo.mp4 (demo label).
+
+Naye kaam (phone, Accessibility ON ho to):
+- **Final send khud**: WhatsApp/Telegram/SMS/Instagram/email me message
+  type karke Send khud dabata hai. Pehle "bhej du?" confirm poochhta
+  hai — Settings ya voice ("bina confirm bhejo") se band kar sakte ho.
+- **Koi bhi app kholo**: naam bolo, laga app dhundh ke kholega; na ho
+  to Play Store kholne ko poochhega.
+- **AI app me prompt**: "ChatGPT kholo aur dog ki image banao" — app
+  khulega, English prompt likh ke Send/Generate khud dabayega, image
+  ban jaye to batayega. Gemini/Claude/Perplexity sab par generic tareeka.
+- **Image download + folder**: "image download kar lo, Dogs folder me
+  save karo" — download button dabaa ke Pictures/Dogs me rakhega,
+  gallery me dikhega. Button na mile to screenshot usi folder me
+  save karke saaf batayega.
+- Limit: Accessibility permission zaroori, app login pehle se ho,
+  login/CAPTCHA/OTP aaye to ruk ke bolega, khud nahi bharega.
+PC par: AI site prompt ke saath khulti hai (?q= wali jagah prompt bhara,
+baaki clipboard par), Downloads ki nayi image boli folder me rakh deta hai.
+
 ## v8.6 — Jarvis character sahi
 
 Jarvis ab reactor ring/cartoon polygon face nahi hai. Phone + PC dono

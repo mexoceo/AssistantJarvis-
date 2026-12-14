@@ -1,40 +1,88 @@
 package com.mexo.jarvis;
 
 import android.accessibilityservice.AccessibilityService;
+import android.content.ContentValues;
 import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.Rect;
+import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.MediaStore;
+import android.view.Display;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
+import android.widget.Toast;
 
+import java.io.OutputStream;
+import java.text.SimpleDateFormat;
+import java.util.Date;
 import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.Executor;
 
 /**
- * v6.0: App khol ke andar kaam.
- * Mexo Accessibility ON kare to: chat khulne par message type karke
- * SEND button dabata hai. OFF ho to ye service chalti hi nahi,
- * purana draft wala tareeka rehta hai.
- * Sirf wahi kaam karta hai jo Mexo ne bola ho (pending task), khud se
- * kuch nahi padhta/bhejta.
+ * App khol ke andar kaam (Accessibility ON ho tabhi).
+ *  - SEND: chat me message type karke SEND khud dabata hai (final send).
+ *  - PROMPT: AI app (ChatGPT/Gemini/Claude...) me prompt likh ke
+ *    Send/Generate khud dabata hai, phir image banne ka intezaar karke
+ *    batata hai.
+ *  - DOWNLOAD: bani image ka download/save button dabata hai, na mile
+ *    to image par long-press, phir bhi na ho to screenshot boli hui
+ *    folder me save karke saaf batata hai.
+ * Login/CAPTCHA/OTP dikhe to ruk ke Mexo ko bolta hai, khud nahi bharta.
+ * Sirf wahi kaam karta hai jo Mexo ne bola ho (pending task).
  */
 public class UltronAccessibilityService extends AccessibilityService {
 
     public static volatile UltronAccessibilityService instance;
 
+    private static final int MODE_SEND = 1, MODE_PROMPT = 2,
+            MODE_WATCH = 3, MODE_DOWNLOAD = 4;
+    private static int mode = 0;
     private static String pendingPackage;
     private static String pendingRecipient;
     private static String pendingMessage;
+    private static String pendingFolder;
     private static long pendingSince;
+    private static long pendingTimeoutMs = 60_000;
     private static boolean typed;
     private final Handler handler = new Handler(Looper.getMainLooper());
 
-    /** MainActivity se: is app me is bande ko ye message bhej do. */
+    /** Chat message final send. */
     public static void queueSend(String pkg, String recipient, String message) {
+        mode = MODE_SEND;
         pendingPackage = pkg;
         pendingRecipient = recipient;
         pendingMessage = message;
         pendingSince = System.currentTimeMillis();
+        pendingTimeoutMs = 90_000;
+        typed = false;
+    }
+
+    /** AI app me prompt likh ke bhejo, image ho to banne ka wait bhi. */
+    public static void queuePrompt(String pkg, String appLabel,
+                                   String prompt, boolean image) {
+        mode = MODE_PROMPT;
+        pendingPackage = pkg;
+        pendingRecipient = appLabel;
+        pendingMessage = prompt;
+        pendingFolder = image ? "image" : null;
+        pendingSince = System.currentTimeMillis();
+        pendingTimeoutMs = 90_000;
+        typed = false;
+    }
+
+    /** Screen par bani image download karke folder me save karo. */
+    public static void queueDownload(String pkg, String folder) {
+        mode = MODE_DOWNLOAD;
+        pendingPackage = pkg;
+        pendingFolder = folder == null || folder.isEmpty() ? "JARVIS" : folder;
+        pendingMessage = "download";
+        pendingSince = System.currentTimeMillis();
+        pendingTimeoutMs = 45_000;
         typed = false;
     }
 
@@ -43,8 +91,8 @@ public class UltronAccessibilityService extends AccessibilityService {
     }
 
     public static boolean hasPending() {
-        return pendingMessage != null
-                && System.currentTimeMillis() - pendingSince < 60_000;
+        return mode != 0 && pendingMessage != null
+                && System.currentTimeMillis() - pendingSince < pendingTimeoutMs;
     }
 
     @Override
@@ -64,59 +112,72 @@ public class UltronAccessibilityService extends AccessibilityService {
     @Override
     public void onAccessibilityEvent(AccessibilityEvent event) {
         if (!hasPending()) {
-            pendingMessage = null;
+            if (mode != 0 && pendingMessage != null) {
+                // Samay khatm: saaf batao, chupchaap gayab nahi
+                if (mode == MODE_PROMPT) {
+                    tellMain("automation_error",
+                            pendingRecipient + " me prompt likhne ki jagah "
+                            + "nahi mili, Sir. App khula hai, login check karke "
+                            + "phir bolo.");
+                } else if (mode == MODE_WATCH) {
+                    tellMain("automation_error",
+                            "Image banne me zyada time lag raha hai, Sir. "
+                            + "App me dekh lo, ban jaye to bolo "
+                            + "\"image download kar lo\".");
+                } else if (mode == MODE_DOWNLOAD) {
+                    screenshotFallback();
+                    return;
+                }
+                clearPending();
+            }
             return;
         }
         if (event == null) return;
         CharSequence pkg = event.getPackageName();
         if (pkg == null || pendingPackage == null
                 || !pendingPackage.equals(pkg.toString())) return;
-        // Thoda ruk ke try karo, screen settle ho jaye.
         handler.removeCallbacksAndMessages(null);
-        handler.postDelayed(this::trySend, 450);
+        handler.postDelayed(this::tryTask, 450);
     }
 
-    private void trySend() {
+    private void clearPending() {
+        mode = 0;
+        pendingMessage = null;
+        pendingPackage = null;
+        typed = false;
+    }
+
+    private void tellMain(String key, String value) {
+        Intent back = new Intent(this, MainActivity.class);
+        back.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                | Intent.FLAG_ACTIVITY_CLEAR_TOP
+                | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        back.putExtra(key, value);
+        try { startActivity(back); } catch (Exception ignored) { }
+    }
+
+    private void tryTask() {
         if (!hasPending()) return;
         AccessibilityNodeInfo root = getRootInActiveWindow();
         if (root == null) return;
         try {
-            if (!typed) {
-                AccessibilityNodeInfo input = findMessageInput(root);
-                if (input == null) return; // chat screen abhi nahi khuli
-                Bundle args = new Bundle();
-                args.putCharSequence(
-                        AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
-                        pendingMessage);
-                boolean ok = input.performAction(
-                        AccessibilityNodeInfo.ACTION_SET_TEXT, args);
-                if (!ok) {
-                    input.performAction(AccessibilityNodeInfo.ACTION_CLICK);
-                    input.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
-                    ok = input.performAction(
-                            AccessibilityNodeInfo.ACTION_SET_TEXT, args);
-                }
-                if (!ok) return;
-                typed = true;
-                handler.postDelayed(this::trySend, 500);
+            // Login/CAPTCHA/OTP: ruk jao, Mexo ko bolo
+            if ((mode == MODE_PROMPT || mode == MODE_SEND) && !typed
+                    && AppAutomation.looksLikeLoginOrCaptcha(screenText(root))
+                    && findMessageInput(root) == null) {
+                tellMain("automation_error",
+                        pendingRecipient + " me login ya verification maang "
+                        + "raha hai, Sir. Pehle khud login kar lo, phir bolo "
+                        + "— main aage ka kaam kar dunga.");
+                clearPending();
                 return;
             }
-            AccessibilityNodeInfo send = findSendButton(root);
-            if (send != null) {
-                boolean clicked = send.performAction(
-                        AccessibilityNodeInfo.ACTION_CLICK);
-                if (clicked) {
-                    String done = pendingRecipient;
-                    pendingMessage = null;
-                    pendingPackage = null;
-                    typed = false;
-                    Intent back = new Intent(this, MainActivity.class);
-                    back.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK
-                            | Intent.FLAG_ACTIVITY_CLEAR_TOP
-                            | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-                    back.putExtra("v6_sent_to", done);
-                    try { startActivity(back); } catch (Exception ignored) { }
-                }
+            switch (mode) {
+                case MODE_SEND: trySend(root); break;
+                case MODE_PROMPT: tryPrompt(root); break;
+                case MODE_WATCH: tryWatch(root); break;
+                case MODE_DOWNLOAD: tryDownload(root); break;
+                default: break;
             }
         } catch (Exception ignored) {
         } finally {
@@ -124,7 +185,207 @@ public class UltronAccessibilityService extends AccessibilityService {
         }
     }
 
-    /** Message likhne wala box: editable node, hint me message/type ho to pakka. */
+    private String screenText(AccessibilityNodeInfo root) {
+        StringBuilder b = new StringBuilder();
+        java.util.ArrayDeque<AccessibilityNodeInfo> q = new java.util.ArrayDeque<>();
+        q.add(root);
+        int seen = 0;
+        while (!q.isEmpty() && seen < 220) {
+            AccessibilityNodeInfo n = q.poll();
+            if (n == null) continue;
+            seen++;
+            if (n.getText() != null) b.append(n.getText()).append(' ');
+            if (n.getContentDescription() != null)
+                b.append(n.getContentDescription()).append(' ');
+            for (int i = 0; i < n.getChildCount(); i++) {
+                AccessibilityNodeInfo c = n.getChild(i);
+                if (c != null) q.add(c);
+            }
+        }
+        return b.toString();
+    }
+
+    private boolean typeInto(AccessibilityNodeInfo input, String text) {
+        Bundle args = new Bundle();
+        args.putCharSequence(
+                AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text);
+        boolean ok = input.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args);
+        if (!ok) {
+            input.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+            input.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
+            ok = input.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args);
+        }
+        return ok;
+    }
+
+    private void trySend(AccessibilityNodeInfo root) {
+        if (!typed) {
+            AccessibilityNodeInfo input = findMessageInput(root);
+            if (input == null) return;
+            if (!typeInto(input, pendingMessage)) return;
+            typed = true;
+            handler.postDelayed(this::tryTask, 500);
+            return;
+        }
+        AccessibilityNodeInfo send = findButton(root, true);
+        if (send != null && send.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+            String done = pendingRecipient;
+            clearPending();
+            tellMain("v6_sent_to", done);
+        }
+    }
+
+    private void tryPrompt(AccessibilityNodeInfo root) {
+        if (!typed) {
+            AccessibilityNodeInfo input = findMessageInput(root);
+            if (input == null) return;   // app abhi khul raha hai, wait
+            if (!typeInto(input, pendingMessage)) return;
+            typed = true;
+            handler.postDelayed(this::tryTask, 600);
+            return;
+        }
+        AccessibilityNodeInfo send = findButton(root, true);
+        if (send == null) {
+            // Kuch apps me Enter hi bhejna hota hai — button na mile to
+            // thoda aur wait, phir timeout par saaf error aayega.
+            handler.postDelayed(this::tryTask, 900);
+            return;
+        }
+        if (!send.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return;
+        String app = pendingRecipient;
+        boolean image = "image".equals(pendingFolder);
+        Toast.makeText(this, app + " me prompt bhej diya",
+                Toast.LENGTH_SHORT).show();
+        if (image) {
+            // Image banne ka intezaar: download button dikhte hi batao
+            mode = MODE_WATCH;
+            typed = false;
+            pendingSince = System.currentTimeMillis();
+            pendingTimeoutMs = 180_000;
+            handler.postDelayed(this::tryTask, 4000);
+        } else {
+            clearPending();
+            tellMain("automation_done",
+                    app + " me prompt likh ke bhej diya, Sir. Jawab app me "
+                    + "aa raha hoga.");
+        }
+    }
+
+    private void tryWatch(AccessibilityNodeInfo root) {
+        if (findButton(root, false) != null) {
+            String app = pendingRecipient;
+            clearPending();
+            tellMain("automation_done",
+                    "Image ban gayi lagti hai, Sir. Bolo \"image download "
+                    + "kar lo\" aur folder ka naam, main save kar dunga.");
+            return;
+        }
+        handler.postDelayed(this::tryTask, 3000);
+    }
+
+    private void tryDownload(AccessibilityNodeInfo root) {
+        AccessibilityNodeInfo btn = findButton(root, false);
+        if (btn != null && btn.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+            String folder = pendingFolder;
+            long since = pendingSince;
+            clearPending();
+            // MainActivity nayi image dhundh ke boli folder me rakhega
+            Intent back = new Intent(this, MainActivity.class);
+            back.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                    | Intent.FLAG_ACTIVITY_CLEAR_TOP
+                    | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            back.putExtra("automation_download_folder", folder);
+            back.putExtra("automation_download_since", since);
+            try { startActivity(back); } catch (Exception ignored) { }
+            return;
+        }
+        // Download button nahi: sabse badi image par long-press (save menu)
+        if (!typed) {
+            AccessibilityNodeInfo img = largestImage(root);
+            if (img != null && img.performAction(
+                    AccessibilityNodeInfo.ACTION_LONG_CLICK)) {
+                typed = true;
+                handler.postDelayed(this::tryTask, 900);
+                return;
+            }
+        }
+        handler.postDelayed(this::tryTask, 1200);
+    }
+
+    /** Download na mile to screenshot boli folder me, saaf bata ke. */
+    private void screenshotFallback() {
+        final String folder = pendingFolder == null ? "JARVIS" : pendingFolder;
+        clearPending();
+        if (Build.VERSION.SDK_INT < 30) {
+            tellMain("automation_error",
+                    "Download button nahi mila, Sir. Image par khud tap "
+                    + "karke save kar lo.");
+            return;
+        }
+        Executor exec = r -> handler.post(r);
+        try {
+            takeScreenshot(Display.DEFAULT_DISPLAY, exec,
+                    new TakeScreenshotCallback() {
+                        @Override
+                        public void onSuccess(ScreenshotResult result) {
+                            try {
+                                Bitmap bmp = Bitmap.wrapHardwareBuffer(
+                                        result.getHardwareBuffer(),
+                                        result.getColorSpace());
+                                if (bmp != null) {
+                                    Bitmap soft = bmp.copy(
+                                            Bitmap.Config.ARGB_8888, false);
+                                    String path = saveBitmap(soft, folder);
+                                    tellMain("automation_done",
+                                            "Download button nahi mila, Sir, "
+                                            + "to screen ka screenshot "
+                                            + path + " me save kar diya. "
+                                            + "Gallery me dikhega.");
+                                    return;
+                                }
+                            } catch (Exception ignored) { }
+                            tellMain("automation_error",
+                                    "Image save nahi ho payi, Sir. App me "
+                                    + "download button dabaa do.");
+                        }
+
+                        @Override
+                        public void onFailure(int errorCode) {
+                            tellMain("automation_error",
+                                    "Download button nahi mila aur screenshot "
+                                    + "bhi nahi liya gaya, Sir.");
+                        }
+                    });
+        } catch (Exception e) {
+            tellMain("automation_error",
+                    "Image save nahi ho payi, Sir: " + e.getMessage());
+        }
+    }
+
+    private String saveBitmap(Bitmap bitmap, String folder) {
+        String name = "Jarvis-" + new SimpleDateFormat("yyyyMMdd-HHmmss",
+                Locale.ENGLISH).format(new Date()) + ".png";
+        String rel = "Pictures/" + folder;
+        try {
+            ContentValues values = new ContentValues();
+            values.put(MediaStore.Images.Media.DISPLAY_NAME, name);
+            values.put(MediaStore.Images.Media.MIME_TYPE, "image/png");
+            if (Build.VERSION.SDK_INT >= 29) {
+                values.put(MediaStore.Images.Media.RELATIVE_PATH, rel);
+            }
+            Uri uri = getContentResolver().insert(
+                    MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values);
+            if (uri == null) return rel;
+            try (OutputStream out = getContentResolver().openOutputStream(uri)) {
+                if (out != null) bitmap.compress(Bitmap.CompressFormat.PNG, 100, out);
+            }
+            return rel + "/" + name;
+        } catch (Exception e) {
+            return rel;
+        }
+    }
+
+    /** Likhne wala box: editable, hint me message/ask/type ho to pakka. */
     private AccessibilityNodeInfo findMessageInput(AccessibilityNodeInfo root) {
         AccessibilityNodeInfo fallback = null;
         java.util.ArrayDeque<AccessibilityNodeInfo> queue =
@@ -134,13 +395,15 @@ public class UltronAccessibilityService extends AccessibilityService {
             AccessibilityNodeInfo node = queue.poll();
             if (node == null) continue;
             if (node.isEditable() && node.isVisibleToUser()) {
-                String hint = "";
-                if (node.getHintText() != null) hint = node.getHintText().toString();
+                String hint = node.getHintText() == null ? ""
+                        : node.getHintText().toString();
                 String desc = node.getContentDescription() == null ? ""
                         : node.getContentDescription().toString();
-                String all = (hint + " " + desc).toLowerCase();
+                String all = (hint + " " + desc).toLowerCase(Locale.ROOT);
                 if (all.contains("message") || all.contains("type")
-                        || all.contains("likho") || all.contains("text")) {
+                        || all.contains("ask") || all.contains("prompt")
+                        || all.contains("likho") || all.contains("text")
+                        || all.contains("chat")) {
                     return node;
                 }
                 if (fallback == null) fallback = node;
@@ -153,33 +416,26 @@ public class UltronAccessibilityService extends AccessibilityService {
         return fallback;
     }
 
-    /** Send button: contentDescription/text me send/bhejo, clickable. */
-    private AccessibilityNodeInfo findSendButton(AccessibilityNodeInfo root) {
-        String[] labels = {"Send", "send", "Bhejo", "bhejo", "Send message"};
-        for (String label : labels) {
-            List<AccessibilityNodeInfo> found =
-                    root.findAccessibilityNodeInfosByText(label);
-            if (found != null) {
-                for (AccessibilityNodeInfo n : found) {
-                    AccessibilityNodeInfo clickable = clickableOf(n);
-                    if (clickable != null && clickable.isVisibleToUser()) {
-                        return clickable;
-                    }
-                }
-            }
-        }
-        // Description se dhundho (WhatsApp ka send button aisa hi hai).
+    /** send=true: Send/Generate button. false: Download/Save button. */
+    private AccessibilityNodeInfo findButton(AccessibilityNodeInfo root,
+                                             boolean send) {
         java.util.ArrayDeque<AccessibilityNodeInfo> queue =
                 new java.util.ArrayDeque<>();
         queue.add(root);
         while (!queue.isEmpty()) {
             AccessibilityNodeInfo node = queue.poll();
             if (node == null) continue;
-            CharSequence desc = node.getContentDescription();
-            if (desc != null) {
-                String d = desc.toString().toLowerCase();
-                if ((d.equals("send") || d.contains("send message")
-                        || d.contains("bhejo")) && node.isVisibleToUser()) {
+            if (node.isVisibleToUser()) {
+                String desc = node.getContentDescription() == null ? ""
+                        : node.getContentDescription().toString();
+                String text = node.getText() == null ? ""
+                        : node.getText().toString();
+                boolean hit = send
+                        ? AppAutomation.isSendLabel(desc)
+                                || AppAutomation.isSendLabel(text)
+                        : AppAutomation.isDownloadLabel(desc)
+                                || AppAutomation.isDownloadLabel(text);
+                if (hit) {
                     AccessibilityNodeInfo clickable = clickableOf(node);
                     if (clickable != null) return clickable;
                 }
@@ -190,6 +446,34 @@ public class UltronAccessibilityService extends AccessibilityService {
             }
         }
         return null;
+    }
+
+    private AccessibilityNodeInfo largestImage(AccessibilityNodeInfo root) {
+        AccessibilityNodeInfo best = null;
+        long bestArea = 0;
+        java.util.ArrayDeque<AccessibilityNodeInfo> queue =
+                new java.util.ArrayDeque<>();
+        queue.add(root);
+        while (!queue.isEmpty()) {
+            AccessibilityNodeInfo node = queue.poll();
+            if (node == null) continue;
+            String cls = node.getClassName() == null ? ""
+                    : node.getClassName().toString();
+            if (cls.contains("ImageView") && node.isVisibleToUser()) {
+                Rect r = new Rect();
+                node.getBoundsInScreen(r);
+                long area = (long) r.width() * r.height();
+                if (area > bestArea && r.width() > 200) {
+                    bestArea = area;
+                    best = node;
+                }
+            }
+            for (int i = 0; i < node.getChildCount(); i++) {
+                AccessibilityNodeInfo child = node.getChild(i);
+                if (child != null) queue.add(child);
+            }
+        }
+        return best;
     }
 
     private AccessibilityNodeInfo clickableOf(AccessibilityNodeInfo node) {

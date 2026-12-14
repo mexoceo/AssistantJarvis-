@@ -134,6 +134,12 @@ public class MainActivity extends Activity {
     private HudRingView hudRing;
     private FemaleAvatarView femaleAvatar;
     private MaleAvatarView maleAvatar;
+    private Head3DView female3d;
+    private Head3DView male3d;
+    private Runnable pendingVoiceConfirm;
+    private String pendingConfirmWhat;
+    private boolean bypassConfirmOnce;
+    private String lastAutomationPackage;
     private Button newLookButton, classicLookButton;
     private TextView titleView;
     private TextView subtitleView;
@@ -358,7 +364,7 @@ public class MainActivity extends Activity {
         titleBox.addView(title);
         TextView subtitle = new TextView(this);
         subtitleView = subtitle;
-        subtitle.setText("v8.6 \u00b7 JARVIS + ZENO \u00b7 Created by Mexo");
+        subtitle.setText("v8.7 \u00b7 JARVIS + ZENO \u00b7 Created by Mexo");
         subtitle.setTextColor(MUTED);
         subtitle.setTextSize(10);
         subtitle.setTypeface(Typeface.MONOSPACE);
@@ -456,9 +462,19 @@ public class MainActivity extends Activity {
             Toast.makeText(this, face ? "Avatar face" : "Reactor core",
                     Toast.LENGTH_SHORT).show();
         });
+        female3d = new Head3DView(this, true);
+        female3d.setLayoutParams(new android.widget.FrameLayout.LayoutParams(
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT));
+        male3d = new Head3DView(this, false);
+        male3d.setLayoutParams(new android.widget.FrameLayout.LayoutParams(
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT));
         hudBox.addView(hudRing);
         hudBox.addView(femaleAvatar);
         hudBox.addView(maleAvatar);
+        hudBox.addView(female3d);
+        hudBox.addView(male3d);
         root.addView(hudBox);
         characterButton = hudButton("", true);
         LinearLayout.LayoutParams charLp = new LinearLayout.LayoutParams(
@@ -911,7 +927,7 @@ public class MainActivity extends Activity {
         footerView.setText("ENGINE " + engine + "  ·  MIC "
                 + (liveVoice != null && liveVoice.isRunning() ? "LIVE"
                 : listening ? "ACTIVE" : "READY")
-                + "  ·  JARVIS v8.6 · Created by Mexo");
+                + "  ·  JARVIS v8.7 · Created by Mexo");
     }
 
     private String networkLabel() {
@@ -978,7 +994,9 @@ public class MainActivity extends Activity {
         runOnUiThread(() -> {
             if (hudRing != null) hudRing.setState(state);
             if (femaleAvatar != null) femaleAvatar.setState(state);
+            if (female3d != null) female3d.setState(state);
             if (maleAvatar != null) maleAvatar.setState(state);
+            if (male3d != null) male3d.setState(state);
             String label;
             switch (state) {
                 case LISTENING: label = "Listening"; break;
@@ -1054,17 +1072,27 @@ public class MainActivity extends Activity {
             String look = prefs().getString("character_look",
                     prefs().getString("female_look", "new"));
             boolean classic = "classic".equals(look);
-            if (hudRing != null) hudRing.setVisibility(
-                    classic ? View.VISIBLE : View.GONE);
+            if (hudRing != null) hudRing.setVisibility(View.GONE);
+            // NEW look = asal 3D character, CLASSIC = purana 2D image look
             if (femaleAvatar != null) {
                 femaleAvatar.setVisibility(
-                        (female && !classic) ? View.VISIBLE : View.GONE);
+                        (female && classic) ? View.VISIBLE : View.GONE);
                 femaleAvatar.setDisplayName(femaleName());
             }
             if (maleAvatar != null) {
                 maleAvatar.setVisibility(
-                        (!female && !classic) ? View.VISIBLE : View.GONE);
+                        (!female && classic) ? View.VISIBLE : View.GONE);
                 maleAvatar.setDisplayName("Jarvis");
+            }
+            if (female3d != null) {
+                female3d.setVisibility(
+                        (female && !classic) ? View.VISIBLE : View.GONE);
+                female3d.setDisplayName(femaleName());
+            }
+            if (male3d != null) {
+                male3d.setVisibility(
+                        (!female && !classic) ? View.VISIBLE : View.GONE);
+                male3d.setDisplayName("Jarvis");
             }
             if (newLookButton != null) newLookButton.setText(
                     classic ? "\u25cb new" : "\u25cf new");
@@ -1075,8 +1103,8 @@ public class MainActivity extends Activity {
             if (titleView != null) titleView.setText(female
                     ? femaleName().toUpperCase(Locale.ROOT) : "JARVIS");
             if (subtitleView != null) subtitleView.setText(female
-                    ? "v8.6 \u00b7 FEMALE CHARACTER \u00b7 Created by Mexo"
-                    : "v8.6 \u00b7 JARVIS CHARACTER \u00b7 Created by Mexo");
+                    ? "v8.7 \u00b7 FEMALE CHARACTER \u00b7 Created by Mexo"
+                    : "v8.7 \u00b7 JARVIS CHARACTER \u00b7 Created by Mexo");
             if (taglineView != null) taglineView.setText(female
                     ? "\u201CMain hamesha aapke saath hu, Mexo.\u201D"
                     : "\u201CThere are no strings on me.\u201D");
@@ -1596,6 +1624,19 @@ public class MainActivity extends Activity {
             }
         });
         box.addView(accBtn);
+        Button confirmBtn = smallButton(finalSendConfirmOn()
+                ? "Final send: pehle confirm poochho (ON) — badalne ko dabao"
+                : "Final send: bina confirm seedha bhejo (OFF) — badalne ko dabao");
+        confirmBtn.setOnClickListener(v -> {
+            boolean now = !finalSendConfirmOn();
+            prefs().edit().putBoolean("final_send_confirm", now).apply();
+            confirmBtn.setText(now
+                    ? "Final send: pehle confirm poochho (ON) — badalne ko dabao"
+                    : "Final send: bina confirm seedha bhejo (OFF) — badalne ko dabao");
+            Toast.makeText(this, now ? "Confirm ON" : "Confirm OFF, seedha bhejega",
+                    Toast.LENGTH_SHORT).show();
+        });
+        box.addView(confirmBtn);
         Button battBtn = smallButton("Battery Unrestricted karo (System ON ke liye)");
         battBtn.setOnClickListener(v -> {
             try {
@@ -1627,7 +1668,7 @@ public class MainActivity extends Activity {
         box.addView(tgChannel);
 
         TextView charLabel = new TextView(this);
-        charLabel.setText("\nCharacter (v8.6)\nApp khulte hi female character pehle aati hai. "
+        charLabel.setText("\nCharacter (v8.7)\nApp khulte hi female character pehle aati hai. "
                 + "Switch button ya voice se badlo: \"Jarvis ko bulao\" / \"Zeno ko bulao\". "
                 + "Dono ki memory alag hai.");
         charLabel.setTextSize(13);
@@ -1643,7 +1684,7 @@ public class MainActivity extends Activity {
                 isFemaleCharacter() ? DualCharacter.MALE : DualCharacter.FEMALE, true));
         box.addView(charSwitchBtn);
         TextView aboutNote = new TextView(this);
-        aboutNote.setText("\nAbout\nJarvis + Zeno v8.6 (JARVIS system) — Created by Mexo.\n"
+        aboutNote.setText("\nAbout\nJarvis + Zeno v8.7 (JARVIS system) — Created by Mexo.\n"
                 + "Mujhe Mexo ne banaya hai, Sir. Main Mexo ka personal JARVIS hu.");
         aboutNote.setTextSize(13);
         aboutNote.setPadding(0, dp(10), 0, dp(4));
@@ -1961,7 +2002,9 @@ public class MainActivity extends Activity {
                         // Zeno ke lips wahi le jao, awaaz se sync rahenge.
                         runOnUiThread(() -> {
                             if (femaleAvatar != null) femaleAvatar.lipSeekChar(start);
+                            if (female3d != null) female3d.lipSeekChar(start);
                             if (maleAvatar != null) maleAvatar.lipSeekChar(start);
+                            if (male3d != null) male3d.lipSeekChar(start);
                         });
                     }
                     @Override public void onDone(String id) { utteranceFinished(); }
@@ -1974,7 +2017,9 @@ public class MainActivity extends Activity {
     private void utteranceFinished() {
         runOnUiThread(() -> {
             if (femaleAvatar != null) femaleAvatar.utteranceDone();
+            if (female3d != null) female3d.utteranceDone();
             if (maleAvatar != null) maleAvatar.utteranceDone();
+            if (male3d != null) male3d.utteranceDone();
             if (pendingUtterances > 0) pendingUtterances--;
             if (pendingUtterances == 0) {
                 stopBargeInMonitor();
@@ -2158,7 +2203,9 @@ public class MainActivity extends Activity {
             applyEmotionVoice(emotion);
             pendingUtterances = 1;
             if (femaleAvatar != null) femaleAvatar.speakText(clean, true);
+            if (female3d != null) female3d.speakText(clean, true);
             if (maleAvatar != null) maleAvatar.speakText(clean, true);
+            if (male3d != null) male3d.speakText(clean, true);
             tts.speak(clean, TextToSpeech.QUEUE_FLUSH, null,
                     "jarvis-" + (++utteranceSeq));
             startBargeInMonitor();
@@ -2172,7 +2219,9 @@ public class MainActivity extends Activity {
             higgsPlayer.setDataSource(file.getAbsolutePath());
             higgsPlayer.setOnCompletionListener(mp -> {
                 if (femaleAvatar != null) femaleAvatar.utteranceDone();
+                if (female3d != null) female3d.utteranceDone();
             if (maleAvatar != null) maleAvatar.utteranceDone();
+            if (male3d != null) male3d.utteranceDone();
                 setHudState(HudRingView.State.IDLE);
                 mp.release();
                 if (higgsPlayer == mp) higgsPlayer = null;
@@ -2183,7 +2232,9 @@ public class MainActivity extends Activity {
             });
             higgsPlayer.prepare();
             if (femaleAvatar != null) femaleAvatar.speakText(fallbackText, true);
+            if (female3d != null) female3d.speakText(fallbackText, true);
             if (maleAvatar != null) maleAvatar.speakText(fallbackText, true);
+            if (male3d != null) male3d.speakText(fallbackText, true);
             setHudState(HudRingView.State.SPEAKING);
             higgsPlayer.start();
         } catch (Exception e) {
@@ -2199,7 +2250,9 @@ public class MainActivity extends Activity {
             if (first) pendingUtterances = 1;
             else pendingUtterances++;
             if (femaleAvatar != null) femaleAvatar.speakText(clean, first);
+            if (female3d != null) female3d.speakText(clean, first);
             if (maleAvatar != null) maleAvatar.speakText(clean, first);
+            if (male3d != null) male3d.speakText(clean, first);
             tts.speak(clean,
                     first ? TextToSpeech.QUEUE_FLUSH : TextToSpeech.QUEUE_ADD,
                     null, "jarvis-" + (++utteranceSeq));
@@ -2336,7 +2389,9 @@ public class MainActivity extends Activity {
                 float level = MicSupport.rmsLevel(v);
                 if (hudRing != null) hudRing.setAudioLevel(level);
                 if (maleAvatar != null) maleAvatar.setLevel(level);
+                if (male3d != null) male3d.setLevel(level);
                 if (femaleAvatar != null) femaleAvatar.setLevel(level);
+                if (female3d != null) female3d.setLevel(level);
                 if (listening && lastPartial.isEmpty()) {
                     statusView.setText("Listening... bolo Sir "
                             + MicSupport.levelBar(level));
@@ -2595,6 +2650,50 @@ public class MainActivity extends Activity {
         }
         // v4.1 offline-first router: pehle tay karo API lagegi ya nahi.
         routeTag = OfflineRouter.tag(OfflineRouter.classify(cmd));
+        routeTag = "[OFFLINE]";
+        // Final-send confirm ka jawab (haan/na)
+        if (pendingVoiceConfirm != null) {
+            Boolean yn = AppAutomation.parseYesNo(cmd);
+            if (yn != null) {
+                Runnable run = pendingVoiceConfirm;
+                String what = pendingConfirmWhat;
+                pendingVoiceConfirm = null;
+                pendingConfirmWhat = null;
+                if (yn) {
+                    bypassConfirmOnce = true;
+                    run.run();
+                } else {
+                    reply("Theek hai, Sir, " + what + " nahi bheja. Ruk gaya.");
+                }
+                return;
+            }
+            pendingVoiceConfirm = null;
+            pendingConfirmWhat = null;
+        }
+        // Final-send confirm setting voice se
+        Boolean confirmSetting = AppAutomation.parseConfirmSetting(cmd);
+        if (confirmSetting != null) {
+            prefs().edit().putBoolean("final_send_confirm", confirmSetting).apply();
+            reply(confirmSetting
+                    ? "Theek hai, Sir. Ab message bhejne se pehle main "
+                            + "\"bhej du?\" poochhunga."
+                    : "Theek hai, Sir. Ab bina confirm seedha final send "
+                            + "kar dunga. Wapas chahiye to bolo "
+                            + "\"confirm karke bhejo\".");
+            return;
+        }
+        // AI app me prompt: "ChatGPT kholo aur dog ki image banao"
+        AppAutomation.AiTask aiTask = AppAutomation.parseAiTask(cmd);
+        if (aiTask != null) {
+            runAiTask(aiTask);
+            return;
+        }
+        // Image download + named folder: "image download kar lo Dogs folder me"
+        String dlFolder = AppAutomation.parseDownloadFolder(cmd);
+        if (dlFolder != null) {
+            runDownloadImage(dlFolder);
+            return;
+        }
         // Greeting turant, bina API, bolke bhi.
         // Creator sawaal turant, bina API: "Mujhe Mexo ne banaya hai, Sir."
         String creator = OfflineRouter.creatorReply(cmd);
@@ -2835,7 +2934,23 @@ public class MainActivity extends Activity {
             String appName = extractOpenAppName(s);
             if (appName != null) {
                 if (openAppByName(appName)) return;
-                reply("\"" + appName + "\" naam ka app phone me nahi mila, Sir.");
+                reply("\"" + appName + "\" naam ka app phone me nahi mila, Sir. "
+                        + "Play Store khol du wahan se lagane ke liye? "
+                        + "Bolo haan ya na.");
+                pendingConfirmWhat = "Play Store";
+                pendingVoiceConfirm = () -> {
+                    try {
+                        Intent ps = new Intent(Intent.ACTION_VIEW,
+                                Uri.parse("market://search?q=" + enc(appName)));
+                        ps.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        startActivity(ps);
+                        reply("Play Store khol diya, Sir. " + appName
+                                + " laga ke bolo, main khol dunga.");
+                    } catch (Exception e) {
+                        openUrl("https://play.google.com/store/search?q="
+                                + enc(appName), "Play Store khol diya, Sir.");
+                    }
+                };
                 return;
             }
 
@@ -4754,7 +4869,9 @@ public class MainActivity extends Activity {
                 runOnUiThread(() -> {
                     if (hudRing != null) hudRing.setAudioLevel(level);
                 if (maleAvatar != null) maleAvatar.setLevel(level);
+                if (male3d != null) male3d.setLevel(level);
                 if (femaleAvatar != null) femaleAvatar.setLevel(level);
+                if (female3d != null) female3d.setLevel(level);
                 });
             }
             @Override public void onToolCall(String id, String name, JSONObject args) {
@@ -5741,6 +5858,26 @@ public class MainActivity extends Activity {
 
     private void handleV6Intent(Intent intent) {
         if (intent == null) return;
+        String autoDone = intent.getStringExtra("automation_done");
+        if (autoDone != null && !autoDone.isEmpty()) {
+            intent.removeExtra("automation_done");
+            routeTag = "[OFFLINE]";
+            reply(autoDone);
+        }
+        String autoErr = intent.getStringExtra("automation_error");
+        if (autoErr != null && !autoErr.isEmpty()) {
+            intent.removeExtra("automation_error");
+            routeTag = "[OFFLINE]";
+            reply(autoErr);
+        }
+        String dlFolderExtra = intent.getStringExtra("automation_download_folder");
+        if (dlFolderExtra != null && !dlFolderExtra.isEmpty()) {
+            intent.removeExtra("automation_download_folder");
+            long since = intent.getLongExtra("automation_download_since",
+                    System.currentTimeMillis() - 60000);
+            intent.removeExtra("automation_download_since");
+            copyLatestImageToFolder(dlFolderExtra, since);
+        }
         String sentTo = intent.getStringExtra("v6_sent_to");
         if (sentTo != null && !sentTo.isEmpty()) {
             intent.removeExtra("v6_sent_to");
@@ -5917,7 +6054,7 @@ public class MainActivity extends Activity {
         }
         // 3. App khol ke message SEND
         V6Engine.SendTask task = V6Engine.parseSendTask(cmd);
-        if (task != null && !"sms".equals(task.app)) {
+        if (task != null) {
             autoSend(task, cmd, s);
             return true;
         }
@@ -5964,8 +6101,200 @@ public class MainActivity extends Activity {
         }
     }
 
+
+    // ---------- App automation: AI prompt + image download ----------
+    /** Naam se laga hua app dhundho. return {package, label} ya null. */
+    private String[] findInstalledApp(String name) {
+        String known = AppAutomation.knownPackage(name);
+        PackageManager pm = getPackageManager();
+        if (known != null && pm.getLaunchIntentForPackage(known) != null) {
+            try {
+                String label = pm.getApplicationLabel(
+                        pm.getApplicationInfo(known, 0)).toString();
+                return new String[]{known, label};
+            } catch (Exception ignored) {
+                return new String[]{known, name};
+            }
+        }
+        Intent main = new Intent(Intent.ACTION_MAIN, null);
+        main.addCategory(Intent.CATEGORY_LAUNCHER);
+        String[] best = null;
+        int bestScore = 0;
+        for (ResolveInfo ri : pm.queryIntentActivities(main, 0)) {
+            String label = ri.loadLabel(pm).toString();
+            int score = AppAutomation.appMatchScore(label, name);
+            if (score > bestScore) {
+                bestScore = score;
+                best = new String[]{ri.activityInfo.packageName, label};
+                if (score == 2) break;
+            }
+        }
+        return best;
+    }
+
+    private void askPlayStore(String appName) {
+        reply("\"" + appName + "\" app phone me nahi mila, Sir. "
+                + "Play Store khol du lagane ke liye? Bolo haan ya na.");
+        pendingConfirmWhat = "Play Store";
+        pendingVoiceConfirm = () -> {
+            try {
+                Intent ps = new Intent(Intent.ACTION_VIEW,
+                        Uri.parse("market://search?q=" + enc(appName)));
+                ps.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(ps);
+                reply("Play Store khol diya, Sir.");
+            } catch (Exception e) {
+                openUrl("https://play.google.com/store/search?q=" + enc(appName),
+                        "Play Store khol diya, Sir.");
+            }
+        };
+        uiHandler.postDelayed(() -> startListening(false), 2200);
+    }
+
+    /** "ChatGPT kholo aur dog ki image banao" — app kholo, prompt likho, bhejo. */
+    private void runAiTask(AppAutomation.AiTask task) {
+        String[] app = findInstalledApp(task.app);
+        if (app == null) {
+            askPlayStore(task.app);
+            return;
+        }
+        if (!UltronAccessibilityService.isRunning()) {
+            reply(app[1] + " khol deta hoon, Sir, lekin prompt khud likh ke "
+                    + "bhejne ke liye Accessibility ON karna hoga (ek baar). "
+                    + "Settings me jaake ON kar do, phir yehi bolo — main "
+                    + "likh ke bhej dunga. Prompt ye hoga: \""
+                    + task.prompt + "\"");
+            openAppByName(app[1]);
+            return;
+        }
+        lastAutomationPackage = app[0];
+        UltronAccessibilityService.queuePrompt(app[0], app[1],
+                task.prompt, task.image);
+        Intent launch = getPackageManager().getLaunchIntentForPackage(app[0]);
+        if (launch == null) {
+            askPlayStore(task.app);
+            return;
+        }
+        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        startActivity(launch);
+        reply(app[1] + " khol diya, Sir. Prompt likh ke bhej raha hoon: \""
+                + task.prompt + "\""
+                + (task.image
+                        ? " Image banne me thoda time lagega, ban jaye to "
+                                + "main bata dunga. Phir bolo \"image "
+                                + "download kar lo\" aur folder ka naam."
+                        : ""));
+    }
+
+    /** "ab image download kar lo, Dogs folder me save karo" */
+    private void runDownloadImage(String folder) {
+        if (!UltronAccessibilityService.isRunning()) {
+            reply("Image khud download karke " + folder + " folder me "
+                    + "rakhne ke liye Accessibility ON karna hoga, Sir "
+                    + "(ek baar). ON karke phir bolo.");
+            return;
+        }
+        String pkg = lastAutomationPackage;
+        UltronAccessibilityService.queueDownload(pkg, folder);
+        reply("Image download karke Pictures/" + folder + " me save kar "
+                + "raha hoon, Sir. App wali screen par hi raho ek pal.");
+        if (pkg != null) {
+            Intent launch = getPackageManager().getLaunchIntentForPackage(pkg);
+            if (launch != null) {
+                launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(launch);
+            }
+        }
+    }
+
+    /** Download ke baad nayi image dhundh ke boli folder me copy karo. */
+    private void copyLatestImageToFolder(String folder, long sinceMs) {
+        new Thread(() -> {
+            long deadline = System.currentTimeMillis() + 45_000;
+            while (System.currentTimeMillis() < deadline) {
+                try {
+                    String[] proj = {MediaStore.Images.Media._ID,
+                            MediaStore.Images.Media.DISPLAY_NAME,
+                            MediaStore.Images.Media.RELATIVE_PATH,
+                            MediaStore.Images.Media.DATE_ADDED};
+                    String sel = MediaStore.Images.Media.DATE_ADDED + " >= ?";
+                    String[] args = {String.valueOf(sinceMs / 1000 - 180)};
+                    try (android.database.Cursor cur = getContentResolver().query(
+                            MediaStore.Images.Media.EXTERNAL_CONTENT_URI, proj,
+                            sel, args,
+                            MediaStore.Images.Media.DATE_ADDED + " DESC")) {
+                        if (cur != null && cur.moveToFirst()) {
+                            long id = cur.getLong(0);
+                            String rel = cur.getString(2);
+                            Uri src = android.content.ContentUris.withAppendedId(
+                                    MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id);
+                            String targetRel = "Pictures/" + folder;
+                            if (rel != null && rel.startsWith(targetRel)) {
+                                runOnUiThread(() -> reply("Image pehle se "
+                                        + targetRel + " me hai, Sir. "
+                                        + "Gallery me dikhegi."));
+                                return;
+                            }
+                            String name = "Jarvis-" + new SimpleDateFormat(
+                                    "yyyyMMdd-HHmmss", Locale.ENGLISH)
+                                    .format(new Date()) + ".jpg";
+                            ContentValues values = new ContentValues();
+                            values.put(MediaStore.Images.Media.DISPLAY_NAME, name);
+                            values.put(MediaStore.Images.Media.MIME_TYPE,
+                                    "image/jpeg");
+                            if (Build.VERSION.SDK_INT >= 29) {
+                                values.put(MediaStore.Images.Media.RELATIVE_PATH,
+                                        targetRel);
+                            }
+                            Uri dst = getContentResolver().insert(
+                                    MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                                    values);
+                            if (dst != null) {
+                                try (java.io.InputStream in =
+                                             getContentResolver()
+                                                     .openInputStream(src);
+                                     OutputStream out = getContentResolver()
+                                             .openOutputStream(dst)) {
+                                    if (in != null && out != null) {
+                                        byte[] buf = new byte[8192];
+                                        int n;
+                                        while ((n = in.read(buf)) > 0) {
+                                            out.write(buf, 0, n);
+                                        }
+                                    }
+                                }
+                                runOnUiThread(() -> reply("Ho gaya, Sir. Image "
+                                        + targetRel + "/" + name
+                                        + " me save kar di. Gallery me dikhegi."));
+                                return;
+                            }
+                        }
+                    }
+                } catch (Exception ignored) { }
+                try { Thread.sleep(2500); } catch (Exception ignored) { }
+            }
+            runOnUiThread(() -> reply("Download hui image gallery me nahi "
+                    + "mili, Sir. App me download button dabaa ke phir bolo, "
+                    + "main " + folder + " folder me rakh dunga."));
+        }).start();
+    }
+
     // ---------- 3. Auto-send (Accessibility) ----------
+    private boolean finalSendConfirmOn() {
+        return prefs().getBoolean("final_send_confirm", true);
+    }
+
     private void autoSend(V6Engine.SendTask task, String cmd, String s) {
+        if (finalSendConfirmOn() && !bypassConfirmOnce) {
+            pendingConfirmWhat = task.app + " message";
+            pendingVoiceConfirm = () -> autoSend(task, cmd, s);
+            reply(task.recipient + " ko " + task.app + " par \""
+                    + task.message + "\" bhej du, Sir? Bolo haan ya na. "
+                    + "(Bina poochhe bhejna ho to bolo \"bina confirm bhejo\")");
+            uiHandler.postDelayed(() -> startListening(false), 2200);
+            return;
+        }
+        bypassConfirmOnce = false;
         if (!UltronAccessibilityService.isRunning()) {
             // Draft wala purana tareeka + saaf batao.
             new AlertDialog.Builder(this)
@@ -5988,6 +6317,16 @@ public class MainActivity extends Activity {
             return;
         }
         String pkg = V6Engine.packageForApp(task.app);
+        if ("sms".equals(task.app)) {
+            try {
+                pkg = android.provider.Telephony.Sms.getDefaultSmsPackage(this);
+            } catch (Exception ignored) { }
+        }
+        if ("email".equals(task.app) || "gmail".equals(task.app)) {
+            pkg = "com.google.android.gm";
+        }
+        lastAutomationPackage = pkg;
+        final String sendPkg = pkg;
         if ("whatsapp".equals(task.app)) {
             if (!ensureContactsPermission(cmd)) return;
             List<Contact> contacts = findContacts(cleanName(task.recipient));
@@ -5997,16 +6336,36 @@ public class MainActivity extends Activity {
                 return;
             }
             pickContact(contacts, "Kisko bhejun? Pakka karo", contact -> {
-                UltronAccessibilityService.queueSend(pkg, contact.name, task.message);
+                UltronAccessibilityService.queueSend(sendPkg, contact.name, task.message);
                 openWhatsApp(contact, task.message);
                 reply(contact.name + " ko \"" + task.message
                         + "\" bhej raha hoon, Sir. Chat khulte hi Send dab jayega.");
             });
             return;
         }
-        // Telegram / Instagram: username ya naam se app kholo, accessibility type+send.
+        // Telegram / Instagram / SMS / Email: app kholo, accessibility
+        // type karke FINAL SEND khud dabayega.
         UltronAccessibilityService.queueSend(pkg, task.recipient, task.message);
         boolean opened = false;
+        if ("sms".equals(task.app)) {
+            try {
+                Intent sms = new Intent(Intent.ACTION_SENDTO,
+                        Uri.parse("smsto:" + task.recipient));
+                sms.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(sms);
+                opened = true;
+            } catch (Exception ignored) { }
+        }
+        if ("email".equals(task.app) || "gmail".equals(task.app)) {
+            try {
+                Intent mail = new Intent(Intent.ACTION_SENDTO,
+                        Uri.parse("mailto:" + task.recipient));
+                mail.setPackage(pkg);
+                mail.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(mail);
+                opened = true;
+            } catch (Exception ignored) { }
+        }
         if ("telegram".equals(task.app)
                 && CommandParser.firstUsername(task.recipient) != null) {
             String user = CommandParser.firstUsername(task.recipient);

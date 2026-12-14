@@ -156,7 +156,7 @@ public final class V6Engine {
         if (raw == null) return null;
         String s = norm(raw);
         String app = null;
-        for (String a : new String[]{"whatsapp", "telegram", "instagram", "sms"}) {
+        for (String a : new String[]{"whatsapp", "telegram", "instagram", "sms", "email", "gmail"}) {
             if (s.contains(a)) { app = a; break; }
         }
         if (app == null) return null;
@@ -198,6 +198,7 @@ public final class V6Engine {
             case "whatsapp": return "com.whatsapp";
             case "telegram": return "org.telegram.messenger";
             case "instagram": return "com.instagram.android";
+            case "email": case "gmail": return "com.google.android.gm";
             default: return null;
         }
     }
