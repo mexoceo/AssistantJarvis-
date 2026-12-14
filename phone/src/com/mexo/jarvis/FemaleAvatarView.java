@@ -7,8 +7,9 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Path;
-import android.graphics.Rect;
 import android.graphics.RectF;
+import android.graphics.LinearGradient;
+import android.graphics.Shader;
 import android.view.View;
 
 /**
@@ -28,6 +29,7 @@ public class FemaleAvatarView extends View {
     private final java.util.ArrayDeque<LipSync> lipQueue = new java.util.ArrayDeque<>();
     private LipSync lipCurrent = null;
     private float mouthOpen = 0f, mouthWide = 0f;   // smooth ki hui asal haalat
+    private long lastMouthMs = 0L;
 
     public FemaleAvatarView(Context ctx) {
         super(ctx);
@@ -85,70 +87,81 @@ public class FemaleAvatarView extends View {
     }
 
     /**
-     * Asal honth hi hilte hain: neeche wale honth + jabde ke asal pixels
-     * grid cells me warp hokar neeche jate hain, beech me halka andhera
-     * munh khulta hai. Alag lip/overlay nahi banta; band haalat me image
-     * bilkul asal jaisi rehti hai.
+     * Asal honth hi hilte hain: poori image bareek mesh se warp hoti hai
+     * (cell kinare nahi), beech me naram andhera munh khulta hai.
+     * v8.5: seam falloff smoothstep hai isliye rekha/kone nahi phat-te,
+     * movement time-based easing se hai isliye jhatka nahi.
+     * Band haalat me image bilkul asal jaisi rehti hai.
+     * @return true agar mesh se image ban gayi (base draw dobara nahi)
      */
-    private void drawMouth(Canvas c, float dx, float dy, float dw, float dh, long now) {
+    private boolean drawMouth(Canvas c, float dx, float dy, float dw, float dh, long now) {
         float[] target = mouthTarget(now);
-        float kOpen = target[0] > mouthOpen ? 0.55f : 0.42f;
-        mouthOpen += (target[0] - mouthOpen) * kOpen;
-        mouthWide += (target[1] - mouthWide) * 0.45f;
+        float dt = lastMouthMs == 0L ? 0.033f : (now - lastMouthMs) / 1000f;
+        lastMouthMs = now;
+        mouthOpen = MouthWarp.smooth(mouthOpen, target[0], dt);
+        mouthWide = MouthWarp.smooth(mouthWide, target[1], dt);
         float o = Math.max(0f, Math.min(0.88f, mouthOpen));
-        if (o < 0.03f || zenoBitmap == null) return;
-        float mx = dx + MouthWarp.MOUTH_X * dw;
-        float seam = dy + MouthWarp.SEAM_Y * dh;
-        float mw = MouthWarp.MOUTH_W * dw;
-        float drop = o * MouthWarp.MAX_DROP * dh;
+        if (zenoBitmap == null) return false;
+        double tSec = now / 1000.0;
+        float blink = FaceAnim.blinkAmount(tSec);
+        float brow = FaceAnim.browAmount(tSec,
+                state == HudRingView.State.SPEAKING,
+                state == HudRingView.State.LISTENING);
+        float smile = FaceAnim.smileAmount(tSec,
+                state == HudRingView.State.SPEAKING);
 
-        // Munh ke andar ka andhera — sirf asal honthon ke beech
-        float half = mw * 0.405f * (1f + 0.08f * mouthWide);
-        Path cavity = new Path();
-        for (int i = 0; i <= 24; i++) {
-            float t = i / 24f;
-            float x = mx - half + 2f * half * t;
-            float y = seam - (1f - (float) Math.sin(Math.PI * t)) * 0.007f * dh;
-            if (i == 0) cavity.moveTo(x, y); else cavity.lineTo(x, y);
-        }
-        for (int i = 24; i >= 0; i--) {
-            float t = i / 24f;
-            float x = mx - half + 2f * half * t;
-            float y = seam + drop * 0.92f
-                    * (float) Math.pow(Math.sin(Math.PI * t), 0.75);
-            cavity.lineTo(x, y);
-        }
-        cavity.close();
-        p.setStyle(Paint.Style.FILL);
-        p.setColor(Color.argb(200, 8, 30, 44));
-        c.drawPath(cavity, p);
-
-        // Asal neeche-honth/jabde ke pixels warp karo (chhote grid cells)
-        int bw = zenoBitmap.getWidth(), bh = zenoBitmap.getHeight();
-        float stepX = 0.011f, stepY = 0.005f;
-        for (float fy = MouthWarp.SEAM_Y; fy < 0.905f; fy += stepY) {
-            for (float fx = 0.30f; fx < 0.71f; fx += stepX) {
-                float cxF = fx + stepX / 2f, cyF = fy + stepY / 2f;
-                float ddy = MouthWarp.dyFrac(cxF, cyF, o) * dh;
-                float ddx = MouthWarp.dxFrac(cxF, cyF, mouthWide) * dw;
-                if (Math.abs(ddy) < 0.15f && Math.abs(ddx) < 0.15f) continue;
-                float stretch = (MouthWarp.dyFrac(cxF, fy + stepY, o)
-                        - MouthWarp.dyFrac(cxF, fy, o)) * dh;
-                Rect src = new Rect((int) (fx * bw), (int) (fy * bh),
-                        (int) ((fx + stepX) * bw) + 1, (int) ((fy + stepY) * bh) + 1);
-                RectF dst = new RectF(dx + fx * dw + ddx, dy + fy * dh + ddy,
-                        dx + (fx + stepX) * dw + ddx + 1f,
-                        dy + (fy + stepY) * dh + ddy + stretch + 1f);
-                c.drawBitmap(zenoBitmap, src, dst, p);
+        // Bareek mesh warp: har vertex asal geometry se hilta hai
+        int gx = 36, gy = 44;
+        float[] verts = new float[(gx + 1) * (gy + 1) * 2];
+        int vi = 0;
+        for (int j = 0; j <= gy; j++) {
+            for (int i = 0; i <= gx; i++) {
+                float fx = i / (float) gx, fy = j / (float) gy;
+                verts[vi++] = dx + fx * dw
+                        + (MouthWarp.dxFrac(fx, fy, mouthWide)
+                           + FaceAnim.dxFrac(fx, fy, smile)) * dw;
+                verts[vi++] = dy + fy * dh
+                        + (MouthWarp.dyFrac(fx, fy, o)
+                           + FaceAnim.dyFrac(fx, fy, blink, brow, smile)) * dh;
             }
         }
+        c.drawBitmapMesh(zenoBitmap, gx, gy, verts, 0, null, 0, p);
+        if (o < 0.03f) return true;  // band munh: cavity nahi, chehra jeevant
+
+        // Munh ka andhera: kone se andar, parat-dar-parat naram kinara,
+        // halka teal (kaali rekha nahi), warp ke BAAD taaki beech khula dikhe
+        float mx = dx + MouthWarp.MOUTH_X * dw;
+        float mw = MouthWarp.MOUTH_W * dw;
+        float half = mw * MouthWarp.CAVITY_HALF * (1f + 0.08f * mouthWide);
+        for (int layer = 0; layer < 3; layer++) {
+            float grow = 1f + layer * 0.06f;
+            Path cavity = new Path();
+            for (int i = 0; i <= 32; i++) {
+                float t = i / 32f;
+                float x = mx - half * grow + 2f * half * grow * t;
+                float y = dy + MouthWarp.cavityTopY(t) * dh - layer * 0.8f;
+                if (i == 0) cavity.moveTo(x, y); else cavity.lineTo(x, y);
+            }
+            for (int i = 32; i >= 0; i--) {
+                float t = i / 32f;
+                float x = mx - half * grow + 2f * half * grow * t;
+                float y = dy + MouthWarp.cavityBottomY(t, o) * dh + layer * 0.8f;
+                cavity.lineTo(x, y);
+            }
+            cavity.close();
+            p.setStyle(Paint.Style.FILL);
+            int alpha = (int) ((layer == 0 ? 150 : 45) * Math.min(1f, o / 0.7f));
+            p.setColor(Color.argb(alpha, 18, 52, 68));
+            c.drawPath(cavity, p);
+        }
+        return true;
     }
 
     @Override protected void onDraw(Canvas c) {
         super.onDraw(c);
         float w = getWidth(), h = getHeight();
         long now = System.currentTimeMillis();
-        float breathe = 1f + 0.012f * (float) Math.sin(now / 1100.0);
+        float breathe = FaceAnim.breathScale(now / 1000.0);
         float glowPulse = state == HudRingView.State.SPEAKING
                 ? 0.8f + 0.35f * (0.5f + 0.5f * (float) Math.sin(now / 170.0)) + level * 0.4f
                 : state == HudRingView.State.LISTENING ? 1.05f : 0.9f;
@@ -179,13 +192,27 @@ public class FemaleAvatarView extends View {
             float scale = panel.width() / bw * breathe;
             if (bh * scale < panel.height()) scale = panel.height() / bh;
             float dw = bw * scale, dh = bh * scale;
-            float dx = panel.centerX() - dw / 2f;
+            float dx = panel.centerX() - dw / 2f
+                    + FaceAnim.headSwayX(now / 1000.0) * dw;
             float dy = panel.top - (dh - panel.height()) * 0.85f;
+            c.save();
+            c.rotate(FaceAnim.headTiltDeg(now / 1000.0),
+                    panel.centerX(), panel.top + panel.height() * 0.45f);
             p.setAlpha(Math.min(255, (int) (235 * glowPulse)));
-            c.drawBitmap(zenoBitmap, null,
-                    new RectF(dx, dy, dx + dw, dy + dh), p);
+            if (!drawMouth(c, dx, dy, dw, dh, now)) {
+                c.drawBitmap(zenoBitmap, null,
+                        new RectF(dx, dy, dx + dw, dy + dh), p);
+            }
+            c.restore();
             p.setAlpha(255);
-            drawMouth(c, dx, dy, dw, dh, now);
+            // Baalon me behtee chamak ki halki patti
+            float shX = panel.left + FaceAnim.shimmerPhase(now / 1000.0) * panel.width();
+            p.setShader(new LinearGradient(shX - w * 0.16f, panel.bottom,
+                    shX + w * 0.16f, panel.top,
+                    new int[]{0, Color.argb(26, 150, 235, 255), 0},
+                    new float[]{0f, 0.5f, 1f}, Shader.TileMode.CLAMP));
+            c.drawRect(panel, p);
+            p.setShader(null);
         }
 
         // Bolte time neeche glow wave (honth/glow pulse ka ehsaas)
@@ -265,6 +292,6 @@ public class FemaleAvatarView extends View {
         p.setColor(Color.parseColor("#E8FBFF"));
         c.drawText(status, w / 2f, ty, p);
 
-        postInvalidateDelayed(state == HudRingView.State.IDLE ? 160 : 33);
+        postInvalidateDelayed(50);  // blink/sir harkat hamesha jeevant
     }
 }

@@ -1,6 +1,26 @@
-# JARVIS v8.4 — Test Report
+# JARVIS v8.5 — Test Report
 
 Mexo ki shart: pehle proper test, phir APK. Ye report wahi hai.
+
+## v8.5 Lips glitch fix + jeevant chehra
+
+- Shikayat: lips par thoda glitch. Frames zoom karke mila: seam par
+  falloff achanak 0->0.55 jump tha, cavity chaudi/kaali/seedhi rekha
+  jaisi thi, kone phat-te the, movement frame-rate par nirbhar jhatke
+  wala tha.
+- Fix (phone+PC+demo ek hi geometry): seam falloff smoothstep naram
+  chadhai, cavity kone se andar (0.30) halki teal parat-dar-parat naram
+  kinara asal seam rekha par, warp ke baad banti hai; phone bareek
+  mesh warp, PC bareek cells, demo bilinear remap; movement time-based
+  easing + rate limit. Band haalat bilkul saaf.
+- Jeevant chehra (FaceAnim.java / core/faceanim.py): aankh jhapakna
+  har kuch second (kabhi dohari), halki sir harkat/jhukav, saans,
+  baalon me behtee chamak, bolte bhaunh bhaav, sunte dhyaan wala bhaav,
+  kabhi-kabhi halki muskurahat. Asal pixels warp, alag aankh nahi.
+- Preview Zeno-Lips-Demo.mp4 dobara: honth zoom frames + jhapak/
+  muskurahat stills khud dekh ke verify — kaali rekha/kone glitch gaya.
+- Naye test: Java 10 + PC 10. Kul 504 pass, 0 fail.
+- Build v8.5 versionCode 18, apksigner v2/v3 PASS.
 
 ## v8.4 Asal honth warp
 

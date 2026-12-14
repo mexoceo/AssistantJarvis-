@@ -14,6 +14,7 @@ javac -encoding UTF-8 -d /tmp/jarvis-test-classes \
   phone/src/com/mexo/jarvis/PcMirror.java \
   phone/src/com/mexo/jarvis/LipSync.java \
   phone/src/com/mexo/jarvis/MouthWarp.java \
+  phone/src/com/mexo/jarvis/FaceAnim.java \
   tests/TestV5.java tests/TestV6.java tests/TestV7.java tests/TestV8.java tests/TestV9.java tests/TestV10.java
 java -cp /tmp/jarvis-test-classes TestV5
 java -cp /tmp/jarvis-test-classes TestV6

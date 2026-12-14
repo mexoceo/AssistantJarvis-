@@ -5,7 +5,7 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..",
                                 "pc-full", "Mexo-JARVIS-PC-Full"))
 from core.lipsync import LipSync, fallback
-from core import mouthwarp
+from core import mouthwarp, faceanim
 
 passed = failed = 0
 
@@ -64,6 +64,29 @@ ok(mouthwarp.dy_frac(0.505, 0.765, 0.0) == 0.0, "band haalat me warp zero")
 ui = open(os.path.join(os.path.dirname(__file__), "..", "pc-full",
                        "Mexo-JARVIS-PC-Full", "ui.py"), encoding="utf-8").read()
 ok("_zeno_hud.push_visemes" in ui and "def speak_text" in ui, "ui lip routing")
+
+# v8.5 glitch fix: seam par jump nahi, easing me jhatka nahi
+_jumps = [abs(mouthwarp.falloff(y / 1000 + 0.001) - mouthwarp.falloff(y / 1000))
+          for y in range(720, 920)]
+ok(max(_jumps) < 0.10, "seam falloff smooth, jump nahi")
+ok(mouthwarp.smooth(0.0, 1.0, 0.033) <= 0.30, "easing ek frame me jhatka nahi")
+ok(mouthwarp.smooth(0.5, 0.5, 0.033) == 0.5, "easing target par ruka")
+ok(abs(mouthwarp.cavity_bottom_y(0, 0.88) - mouthwarp.cavity_top_y(0)) < 0.0001,
+   "cavity kone par band milti hai")
+ok(mouthwarp.CAVITY_HALF < 0.35, "cavity kone se andar hai")
+
+# Jeevant chehra: blink, sir harkat halki, muskurahat
+_blinks = [faceanim.blink_amount(t / 50) for t in range(1200)]
+ok(max(_blinks) > 0.9 and sum(1 for a, b in zip(_blinks, _blinks[1:])
+   if a <= 0.5 < b) >= 4, "aankh jhapakti hai baar-baar")
+ok(faceanim.dy_frac(0.385, 0.52, 1, 0, 0) > 0
+   and faceanim.dy_frac(0.385, 0.57, 1, 0, 0) < 0, "palak rekha ki taraf milti hai")
+ok(max(abs(faceanim.head_tilt_deg(t / 10)) for t in range(600)) < 0.6,
+   "sir harkat halki hai")
+ok(faceanim.smile_amount(4.5, True) > 0.8
+   and faceanim.dy_frac(0.388, 0.758, 0, 0, 1) < 0, "muskurahat me kone upar")
+ok(faceanim.brow_amount(0, False, True) > faceanim.brow_amount(0, False, False),
+   "sunte waqt bhaunh dhyaan wali")
 
 print(f"test_pc_lipsync: {passed} pass, {failed} fail")
 sys.exit(1 if failed else 0)

@@ -3,6 +3,14 @@
 Mexo ka personal JARVIS assistant — **phone ke liye bhi, PC ke liye bhi.**
 Hinglish samajhta hai, gehri **male** awaaz me bolta hai, sab kuch free hai.
 
+## v8.5 — Lips glitch fix + jeevant chehra
+
+Lips ka glitch gaya: seam par naram smoothstep falloff (kaali seedhi
+rekha/kone phatna band), cavity chhoti/naram halki teal, movement
+time-based easing se bina jhatke. Saath me Zeno ka chehra jeevant:
+aankh jhapakti hai, halki sir harkat, saans, baalon me chamak,
+bhaunh ka bhaav, kabhi-kabhi halki muskurahat — phone + PC dono par.
+
 ## v8.4 — Asal honth warp (alag lip nahi)
 
 Mexo ne kaha overlay lip asal honthon se upar lag raha tha. Ab alag

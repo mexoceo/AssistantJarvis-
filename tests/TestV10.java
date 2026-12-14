@@ -74,6 +74,47 @@ public class TestV10 {
                 && com.mexo.jarvis.MouthWarp.dyFrac(0.505f, 0.765f, 0f) == 0f,
            "neeche honth zyada hilta, band me zero");
 
+        // v8.5 glitch fix: seam par jump nahi, easing me jhatka nahi
+        float maxJump = 0f;
+        for (float y = 0.72f; y < 0.92f; y += 0.001f) {
+            maxJump = Math.max(maxJump, Math.abs(
+                com.mexo.jarvis.MouthWarp.falloff(y + 0.001f)
+                - com.mexo.jarvis.MouthWarp.falloff(y)));
+        }
+        ok(maxJump < 0.10f, "seam falloff smooth, jump nahi");
+        ok(com.mexo.jarvis.MouthWarp.smooth(0f, 1f, 0.033f) <= 0.30f,
+           "easing ek frame me jhatka nahi");
+        ok(com.mexo.jarvis.MouthWarp.smooth(0.5f, 0.5f, 0.033f) == 0.5f,
+           "easing target par ruka");
+        ok(Math.abs(com.mexo.jarvis.MouthWarp.cavityBottomY(0f, 0.88f)
+                - com.mexo.jarvis.MouthWarp.cavityTopY(0f)) < 0.0001f,
+           "cavity kone par band milti hai");
+        ok(com.mexo.jarvis.MouthWarp.CAVITY_HALF < 0.35f,
+           "cavity kone se andar hai");
+
+        // Jeevant chehra: blink, sir harkat halki, muskurahat
+        float blinkMax = 0f; int blinkCount = 0; float prevBlink = 0f;
+        for (double bt = 0; bt < 24; bt += 0.02) {
+            float b = com.mexo.jarvis.FaceAnim.blinkAmount(bt);
+            blinkMax = Math.max(blinkMax, b);
+            if (b > 0.5f && prevBlink <= 0.5f) blinkCount++;
+            prevBlink = b;
+        }
+        ok(blinkMax > 0.9f && blinkCount >= 4, "aankh jhapakti hai baar-baar");
+        ok(com.mexo.jarvis.FaceAnim.dyFrac(0.385f, 0.52f, 1f, 0f, 0f) > 0
+           && com.mexo.jarvis.FaceAnim.dyFrac(0.385f, 0.57f, 1f, 0f, 0f) < 0,
+           "palak rekha ki taraf milti hai");
+        float tiltMax = 0f;
+        for (double tt = 0; tt < 60; tt += 0.1)
+            tiltMax = Math.max(tiltMax, Math.abs(com.mexo.jarvis.FaceAnim.headTiltDeg(tt)));
+        ok(tiltMax < 0.6f, "sir harkat halki hai");
+        ok(com.mexo.jarvis.FaceAnim.smileAmount(4.5, true) > 0.8f
+           && com.mexo.jarvis.FaceAnim.dyFrac(0.388f, 0.758f, 0f, 0f, 1f) < 0,
+           "muskurahat me kone upar");
+        ok(com.mexo.jarvis.FaceAnim.browAmount(0, false, true)
+           > com.mexo.jarvis.FaceAnim.browAmount(0, false, false),
+           "sunte waqt bhaunh dhyaan wali");
+
         System.out.println("TestV10: " + pass + " pass, " + fail + " fail");
         if (fail > 0) System.exit(1);
     }
