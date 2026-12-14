@@ -336,7 +336,8 @@ def is_female_character() -> bool:
 
 
 def female_name() -> str:
-    return str(load_config().get("female_name") or "Love").strip() or "Love"
+    name = str(load_config().get("female_name") or "").strip()
+    return "Zeno" if not name or name.lower() == "love" else name  # purana default migration
 
 
 def character_display_name() -> str:
@@ -352,7 +353,7 @@ def parse_character_switch(raw: str):
     if not any(x in s for x in (" bulao ", " bula ", " badlo ", " badal ",
                                 " switch ", " lao ", " aao ", " character ")):
         return None
-    if any(x in s for x in (" " + female_name().lower() + " ", " miss mexo ", " love ",
+    if any(x in s for x in (" " + female_name().lower() + " ", " miss mexo ", " zeno ",
                             " miss ", " female ", " ladki ")):
         return "female"
     if any(x in s for x in (" jarvis ", " ultron ", " male ", " ladka ")):

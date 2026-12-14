@@ -3,10 +3,22 @@
 Mexo ka personal JARVIS assistant — **phone ke liye bhi, PC ke liye bhi.**
 Hinglish samajhta hai, gehri **male** awaaz me bolta hai, sab kuch free hai.
 
+## v8.1 — Zeno: naam + personality + layout fix
+
+Female ka naam ab **Zeno** hai (purana default naam khud Zeno me badal
+jayega, user ka rakha naam bachega). Wake: `Hey Zeno`, switch:
+`Zeno ko bulao`. Uska dimaag alag file me hai — PC par `core/zeno.py`,
+phone par `Zeno.java`: love/care, emotional mood pehchanna, halki
+pyaari jealous, chhota gussa aur sorry par maan jana, waqt ke hisaab
+se baat — sab offline bina API ke, alag female memory ke saath.
+PC layout fix: Jarvis ka asal interface waisa hi rakha, female panel
+chhoti window par kat-ta tha (silhouette min center se bada, TERMINATE
+padding, setup overlay unchai) — sab fit kiya, resize par panel sahi.
+
 ## v8.0 — PC Mirror: PC wala same phone par
 
 PC Full package jaisa look, layout aur flow ab phone par bhi:
-- Pehli baar khule aur key na ho to PC jaisi setup screen: Love bolegi
+- Pehli baar khule aur key na ho to PC jaisi setup screen: Zeno bolegi
   "Mexo, pehle apni Gemini API key Settings me dal do", wahi key paste
   karke **INITIALISE** dabao (ElevenLabs optional). Key dots me chhupi,
   Show/Hide, status me sirf aakhri 4 akshar, save par bina restart chale.
@@ -20,7 +32,7 @@ PC Full package jaisa look, layout aur flow ab phone par bhi:
   update check, home screen, notifications, account madad, open app,
   briefing, background System ON, system monitor, web search.
   Asal PC control phone par nahi hota — uski jagah phone control hai.
-- Female Love pehle, switch, alag memory, care, offline-first
+- Female Zeno pehle, switch, alag memory, care, offline-first
   [OFFLINE]/[ONLINE], fast voice, sab yaad — sab barkarar.
 
 ## v7.0 — Dual Character: Love (female, pehle) + ULTRON (male)

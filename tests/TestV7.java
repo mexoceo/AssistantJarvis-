@@ -13,25 +13,25 @@ public class TestV7 {
         // Female first default
         eq(DualCharacter.normalize(null), "female", "default female");
         eq(DualCharacter.normalize(""), "female", "empty female");
-        eq(DualCharacter.displayName("female", null), "Love", "female name");
+        eq(DualCharacter.displayName("female", null), "Zeno", "female name");
         eq(DualCharacter.displayName("female", "Priya"), "Priya", "custom female name");
         eq(DualCharacter.displayName("male", null), "ULTRON", "male name");
         // Switch parse
         eq(DualCharacter.parseSwitch("Jarvis ko bulao", null), "male", "switch male");
         eq(DualCharacter.parseSwitch("Ultron ko bulao", null), "male", "switch ultron");
-        eq(DualCharacter.parseSwitch("Love ko bulao", null), "female", "switch female");
+        eq(DualCharacter.parseSwitch("Zeno ko bulao", null), "female", "switch female");
         eq(DualCharacter.parseSwitch("character badlo", null), "toggle", "toggle");
         eq(DualCharacter.parseSwitch("Priya ko bulao", "Priya"), "female", "custom switch");
         eq(DualCharacter.parseSwitch("battery kitni hai", null), null, "no switch");
         eq(DualCharacter.parseSwitch("Jarvis battery batao", null), null, "jarvis wake not switch");
         // Care replies
-        ok(DualCharacter.careReply("aaj bahut thak gaya hu", null).contains("aaram"), "care tired");
+        ok(DualCharacter.careReply("aaj bahut thak gaya hu", null).contains("paani piyo"), "care tired");
         ok(DualCharacter.careReply("udaas hu", null).contains("saath"), "care sad");
-        ok(DualCharacter.careReply("bukhar hai", null).contains("khayal"), "care fever");
+        ok(DualCharacter.careReply("bukhar hai", null).contains("dawai"), "care fever");
         ok(DualCharacter.careReply("good night", null).contains("Good night"), "care night");
         eq(DualCharacter.careReply("battery kitni hai", null), null, "care none");
         // Greeting / switch reply / common fact
-        ok(DualCharacter.greeting("female", null).contains("Love"), "female greeting");
+        ok(DualCharacter.greeting("female", null).contains("Zeno"), "female greeting");
         ok(DualCharacter.switchReply("male", null).contains("ULTRON"), "male switch reply");
         ok(DualCharacter.isCommonFact("mera college Bansal hai"), "common college");
         ok(!DualCharacter.isCommonFact("mujhe gulab pasand hai"), "not common");

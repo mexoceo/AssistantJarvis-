@@ -12,14 +12,14 @@ import android.graphics.Shader;
 import android.view.View;
 
 /**
- * Love — cyan holographic female silhouette (reel jaisa look, apna Canvas):
+ * Zeno — cyan holographic female silhouette (reel jaisa look, apna Canvas):
  * lambe lehrate baal, dhundhla chamakta chehra, kandhe tak bust,
  * scanline + glow, saans leti movement, bolte time glow pulse.
  */
 public class FemaleAvatarView extends View {
     private HudRingView.State state = HudRingView.State.IDLE;
     private float level = 0f;
-    private String displayName = "Love";
+    private String displayName = "Zeno";
     private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
 
     public FemaleAvatarView(Context ctx) {
@@ -156,7 +156,7 @@ public class FemaleAvatarView extends View {
         }
         c.restore();
 
-        // Status text reel jaisa: "● love is speaking"
+        // Status text reel jaisa: "● zeno is speaking"
         String verb;
         switch (state) {
             case SPEAKING: verb = "is speaking"; break;

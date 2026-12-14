@@ -26,7 +26,7 @@ def say(cmd):
 
 # Female first default (config nahi hai)
 ok(pc.character() == "female", "default female")
-ok(pc.character_display_name() == "Love", "female name")
+ok(pc.character_display_name() == "Zeno", "female name")
 ok(pc._memory_path().name == "female_memory.json", "female memory file")
 
 # Female memory me yaad, male me nahi jani chahiye
@@ -48,7 +48,7 @@ say("yaad rakho mera college Bansal hai")
 ok("Bansal" in say("kya yaad hai"), "male recall")
 
 # Switch back female: uski yaad alag barkarar, male wali nahi ghusi
-ok("Love" in say("Love ko bulao"), "switch female reply")
+ok("Zeno" in say("Zeno ko bulao"), "switch female reply")
 out = say("kya yaad hai")
 ok("gulab" in out, "female yaad barkarar")
 ok("Bansal" not in out, "female me male yaad nahi ghusi")

@@ -14,10 +14,11 @@ public final class PcMirror {
 
     // ---------------- API key setup (PC jaisa) ----------------
 
-    /** PC setup screen par Love ka message. */
+    /** PC setup screen par Zeno ka message. */
     public static String setupMessage(String femaleName) {
-        String name = (femaleName == null || femaleName.trim().isEmpty())
-                ? "Love" : femaleName.trim();
+        String name = (femaleName == null || femaleName.trim().isEmpty()
+                || "love".equalsIgnoreCase(femaleName.trim()))
+                ? "Zeno" : femaleName.trim();
         return "Mexo, pehle apni Gemini API key Settings me dal do. "
                 + "Main " + name + " hu, key dalte hi main aap se baat karungi.";
     }

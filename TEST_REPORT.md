@@ -1,4 +1,4 @@
-# JARVIS v8.0 — Test Report
+# JARVIS v8.1 — Test Report
 
 Mexo ki shart: pehle proper test, phir APK. Ye report wahi hai.
 
@@ -14,9 +14,26 @@ Mexo ki shart: pehle proper test, phir APK. Ye report wahi hai.
 | Java v7 (dual character) | 21 | 0 |
 | Java v8 (PC mirror) | 33 | 0 |
 | PC v7 (dual character) | 19 | 0 |
-| **Kul** | **377** | **0** |
+| Java v9 (Zeno personality) | 20 | 0 |
+| PC Zeno (personality+layout) | 48 | 0 |
+| **Kul** | **445** | **0** |
 
 Chalao: `bash tests/run_tests.sh`
+
+## v8.1 Zeno test
+- Naam: default Zeno, purana Love -> Zeno migration, user ka naam bacha,
+  Hey Zeno wake, Zeno ko bulao switch, zeno is speaking.
+- Personality (core/zeno.py + Zeno.java): care (thaka/udaas/bimaar),
+  mood pehchanna + female memory me note, khushi feeling, love/care,
+  waqt greeting (subah/dopahar/shaam/raat), jealous (dusri ladki/dusri
+  AI), gussa level badhna, sorry par maan jana + gussa khatm, creator.
+- Layout static: silhouette min 220x240 center me fit, TERMINATE
+  padding fit, status wrap, min window 820 par left+right+center fit,
+  right panel responsive, setup overlay sizeHint unchai, drawer clamp.
+- PC py_compile 63/63, Ankit zero, config key khaali, female_name Zeno.
+- Phone build v8.1 versionCode 14, apksigner v2/v3 PASS, wahi keystore.
+- Asal GUI/mic yahan nahi — PC window resize aur phone look device par
+  confirm hoga.
 
 ## v8.0 PC Mirror test
 - Setup screen logic: Love ka message, key validation (khaali/chhoti/

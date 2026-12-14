@@ -13,9 +13,9 @@ public class TestV8 {
 
     public static void main(String[] args) {
         // Setup screen (PC jaisi)
-        ok(PcMirror.setupMessage("Love").contains("Mexo, pehle apni Gemini API key"),
-                "setup message Love");
-        ok(PcMirror.setupMessage("").contains("Love"), "setup default naam");
+        ok(PcMirror.setupMessage("Zeno").contains("Mexo, pehle apni Gemini API key"),
+                "setup message Zeno");
+        ok(PcMirror.setupMessage("").contains("Zeno"), "setup default naam");
         ok(PcMirror.validateKey("") != null, "khaali key reject");
         ok(PcMirror.validateKey(null) != null, "null key reject");
         ok(PcMirror.validateKey("chhoti") != null, "chhoti key reject");
@@ -63,10 +63,10 @@ public class TestV8 {
         // Female pehle + switch + care (regression)
         ok(DualCharacter.isFemale(null), "female default");
         ok(DualCharacter.isFemale("female"), "female config");
-        ok("Love".equals(DualCharacter.DEFAULT_FEMALE_NAME), "naam Love");
-        ok(DualCharacter.MALE.equals(DualCharacter.parseSwitch("Jarvis ko bulao", "Love")), "switch male");
-        ok(DualCharacter.FEMALE.equals(DualCharacter.parseSwitch("Love ko bulao", "Love")), "switch female");
-        ok(DualCharacter.careReply("aaj bahut thak gaya hu", "Love") != null, "care reply");
+        ok("Zeno".equals(DualCharacter.DEFAULT_FEMALE_NAME), "naam Zeno");
+        ok(DualCharacter.MALE.equals(DualCharacter.parseSwitch("Jarvis ko bulao", "Zeno")), "switch male");
+        ok(DualCharacter.FEMALE.equals(DualCharacter.parseSwitch("Zeno ko bulao", "Zeno")), "switch female");
+        ok(DualCharacter.careReply("aaj bahut thak gaya hu", "Zeno") != null, "care reply");
 
         // Offline-first regression: offline par API nahi
         ok(OfflineRouter.classify("battery kitni hai") == OfflineRouter.Route.OFFLINE, "battery offline");

@@ -542,7 +542,7 @@ public class MainActivity extends Activity {
         root.addView(tagline);
 
         applyCharacterUi();
-        systemButton = hudButton(systemOn() ? "■ SYSTEM OFF KARO" : (isFemaleCharacter() ? "● SYSTEM ON — HEY LOVE" : "● SYSTEM ON — HEY ULTRON"), true);
+        systemButton = hudButton(systemOn() ? "■ SYSTEM OFF KARO" : (isFemaleCharacter() ? "● SYSTEM ON — HEY ZENO" : "● SYSTEM ON — HEY ULTRON"), true);
         LinearLayout.LayoutParams sysLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -1016,7 +1016,11 @@ public class MainActivity extends Activity {
     private boolean isFemaleCharacter() { return DualCharacter.isFemale(character()); }
     private String femaleName() {
         String n = prefs().getString("female_name", DualCharacter.DEFAULT_FEMALE_NAME);
-        return n == null || n.trim().isEmpty() ? DualCharacter.DEFAULT_FEMALE_NAME : n.trim();
+        // Migration: purana default "Love" ab "Zeno" hai; user ka rakha naam bachega.
+        if (n == null || n.trim().isEmpty() || "love".equalsIgnoreCase(n.trim())) {
+            return DualCharacter.DEFAULT_FEMALE_NAME;
+        }
+        return n.trim();
     }
     private String characterDisplayName() {
         return DualCharacter.displayName(character(), femaleName());
@@ -1058,7 +1062,7 @@ public class MainActivity extends Activity {
             if (characterButton != null) characterButton.setText(female
                     ? "\u2642 JARVIS / ULTRON KO BULAO" : "\u2640 " + femaleName().toUpperCase(Locale.ROOT) + " KO BULAO");
             if (systemButton != null && !systemOn()) systemButton.setText(female
-                    ? "\u25cf SYSTEM ON \u2014 HEY LOVE" : "\u25cf SYSTEM ON \u2014 HEY ULTRON");
+                    ? "\u25cf SYSTEM ON \u2014 HEY ZENO" : "\u25cf SYSTEM ON \u2014 HEY ULTRON");
         });
     }
     private void selectVoiceForCharacter() {
@@ -1124,7 +1128,7 @@ public class MainActivity extends Activity {
         return b;
     }
 
-    /** PC jaisi pehli setup screen: key na ho to Love maangti hai. */
+    /** PC jaisi pehli setup screen: key na ho to Zeno maangti hai. */
     private void showFirstRunSetup() {
         if (store.hasApiKey() || isFinishing()) return;
         LinearLayout box = new LinearLayout(this);
@@ -1618,7 +1622,7 @@ public class MainActivity extends Activity {
                 isFemaleCharacter() ? DualCharacter.MALE : DualCharacter.FEMALE, true));
         box.addView(charSwitchBtn);
         TextView aboutNote = new TextView(this);
-        aboutNote.setText("\nAbout\nULTRON + Love v8.0 PC Mirror (JARVIS system) — Created by Mexo.\n"
+        aboutNote.setText("\nAbout\nULTRON + Zeno v8.1 (JARVIS system) — Created by Mexo.\n"
                 + "Mujhe Mexo ne banaya hai, Sir. Main Mexo ka personal JARVIS hu.");
         aboutNote.setTextSize(13);
         aboutNote.setPadding(0, dp(10), 0, dp(4));
@@ -2539,7 +2543,7 @@ public class MainActivity extends Activity {
         if (s.startsWith(" jarvis ") && s.trim().length() > 6) {
             s = " " + s.trim().substring(6).trim() + " ";
         }
-        if (s.startsWith(" hey love ") && s.trim().length() > 9) {
+        if (s.startsWith(" hey zeno ") && s.trim().length() > 9) {
             s = " " + s.trim().substring(9).trim() + " ";
         } else if (s.startsWith(" hey miss mexo ") && s.trim().length() > 13) {
             s = " " + s.trim().substring(13).trim() + " ";
@@ -2572,9 +2576,12 @@ public class MainActivity extends Activity {
             switchCharacter(target, true);
             return;
         }
-        // Female care replies (mood) — offline, pyaar/care se
+        // Zeno personality (care/mood/jealous/gussa) — offline, Zeno.java se.
+        // Gussa level female prefs me rehta hai, sorry par maan jati hai.
         if (isFemaleCharacter()) {
-            String care = DualCharacter.careReply(cmd, femaleName());
+            int[] gussaOut = new int[]{prefs().getInt("zeno_gussa", 0)};
+            String care = Zeno.reply(cmd, femaleName(), gussaOut[0], gussaOut);
+            prefs().edit().putInt("zeno_gussa", gussaOut[0]).apply();
             if (care != null) {
                 routeTag = "[OFFLINE]";
                 femaleMemory.add("Mood/care note: " + cmd);
