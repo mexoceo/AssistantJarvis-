@@ -31,6 +31,7 @@ import android.media.AudioManager;
 import android.media.AudioRecord;
 import android.media.MediaRecorder;
 import android.media.audiofx.AcousticEchoCanceler;
+import android.media.audiofx.AutomaticGainControl;
 import android.media.audiofx.NoiseSuppressor;
 import android.media.MediaPlayer;
 import android.media.Image;
@@ -126,6 +127,11 @@ public class MainActivity extends Activity {
     private ScrollView scroll;
     private EditText input;
     private Button micButton;
+    private Button roundMicButton;
+    // v8.9: mic toggle/mute + saaf chat screen + fast latency
+    private boolean micMuted = true;
+    private long listenStartedAt = 0;
+    private final java.util.List<View> consoleViews = new ArrayList<>();
     private Button liveButton;
     private Button systemButton;
     private V6Store v6Store;
@@ -235,7 +241,7 @@ public class MainActivity extends Activity {
         initTts();
         if (store.hasApiKey()) GeminiClient.warmUp(store.getApiKey());
         requestNeededPermissions();
-        addLog(characterDisplayName(), DualCharacter.greeting(character(), femaleName()) + " MIC dabao ya command likho. "
+        addLog(characterDisplayName(), DualCharacter.greeting(character(), femaleName()) + " Mic dabao, bolo, jawab milega. Dobara dabao to mute. "
                 + (store.hasApiKey()
                 ? "Gemini connected hai."
                 : "Sawaal-jawab ke liye Settings me free Gemini API key dalo."));
@@ -363,7 +369,7 @@ public class MainActivity extends Activity {
         titleBox.addView(title);
         TextView subtitle = new TextView(this);
         subtitleView = subtitle;
-        subtitle.setText("v8.8 \u00b7 JARVIS + ZENO \u00b7 Created by Mexo");
+        subtitle.setText("v8.9 \u00b7 JARVIS + ZENO \u00b7 Created by Mexo");
         subtitle.setTextColor(MUTED);
         subtitle.setTextSize(10);
         subtitle.setTypeface(Typeface.MONOSPACE);
@@ -538,6 +544,7 @@ public class MainActivity extends Activity {
         });
         terminateRow.addView(terminate);
         Button roundMic = new Button(this);
+        roundMicButton = roundMic;
         roundMic.setText("\uD83C\uDFA4");
         roundMic.setTextSize(20);
         GradientDrawable micBg = new GradientDrawable();
@@ -575,7 +582,7 @@ public class MainActivity extends Activity {
         LinearLayout voiceRow = new LinearLayout(this);
         voiceRow.setOrientation(LinearLayout.HORIZONTAL);
         voiceRow.setPadding(0, dp(10), 0, 0);
-        micButton = hudButton("● MIC", true);
+        micButton = hudButton(V89Engine.micLabel(V89Engine.MicState.MUTED), true);
         micButton.setLayoutParams(new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         micButton.setOnClickListener(v -> toggleListening());
@@ -647,18 +654,21 @@ public class MainActivity extends Activity {
             quick.addView(b);
         }
         quickScroll.addView(quick);
+        consoleViews.add(quickScroll);
         root.addView(quickScroll);
 
         // SYSTEMS gauges.
         LinearLayout systems = panel("SYSTEM TELEMETRY", "LIVE");
         systemsView = panelBody(13);
         systems.addView(systemsView);
+        consoleViews.add(systems);
         root.addView(systems);
 
         // STATUS rows.
         LinearLayout status = panel("STATUS", "");
         statusPanelView = panelBody(13);
         status.addView(statusPanelView);
+        consoleViews.add(status);
         root.addView(status);
 
         // MEMORY / SKILLS panel (PC left panel jaisa, phone par stack).
@@ -688,6 +698,7 @@ public class MainActivity extends Activity {
         apiBtn2.setOnClickListener(v -> showApiKeySettings());
         memBtns.addView(apiBtn2);
         memPanel.addView(memBtns);
+        consoleViews.add(memPanel);
         root.addView(memPanel);
 
         // TASKS / ROUTINES.
@@ -709,6 +720,7 @@ public class MainActivity extends Activity {
         tasks.addView(taskTabs);
         tasksView = panelBody(13);
         tasks.addView(tasksView);
+        consoleViews.add(tasks);
         root.addView(tasks);
 
         // BRIEFING dynamic content.
@@ -720,10 +732,11 @@ public class MainActivity extends Activity {
                 + "Bolo: \"briefing batao\" ya \"research karo dark web\"."
                 : savedBriefing);
         briefing.addView(briefingView);
+        consoleViews.add(briefing);
         root.addView(briefing);
 
         // COMMUNICATIONS log.
-        LinearLayout comms = panel("ACTIVITY LOG", "LOG");
+        LinearLayout comms = panel("CHAT — VOICE SE BAAT KARO", "CHAT");
         scroll = new ScrollView(this);
         scroll.setLayoutParams(new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(240)));
@@ -737,7 +750,7 @@ public class MainActivity extends Activity {
         root.addView(comms);
 
         // COMMAND input deck.
-        LinearLayout command = panel("COMMAND INPUT", "INPUT");
+        LinearLayout command = panel("LIKHO YA MIC DABAO", "INPUT");
         TextView dropHint = panelBody(12);
         dropHint.setTextColor(MUTED);
         dropHint.setText("FILE UPLOAD · Created by Mexo. File attach karke summarize/pooch sakte ho. "
@@ -796,6 +809,8 @@ public class MainActivity extends Activity {
         footerView.setPadding(0, dp(12), 0, 0);
         root.addView(footerView);
 
+        applyCleanScreen();
+        refreshMicUi();
         setContentView(outer);
         updateClockAndSystems();
         refreshTasksPanel();
@@ -807,6 +822,9 @@ public class MainActivity extends Activity {
 
     private void showControls() {
         String[] items = {
+                consoleVisible() ? "Console panels chhupao (saaf chat screen)"
+                        : "Console panels dikhao",
+                "Kami Note dekho (improvements.txt)",
                 "Reactor / Avatar face badlo",
                 "Briefing abhi batao",
                 "Continuous listening (app khula ho tab)",
@@ -820,19 +838,73 @@ public class MainActivity extends Activity {
                 .setItems(items, (d, which) -> {
                     switch (which) {
                         case 0:
+                            prefs().edit().putBoolean("clean_screen",
+                                    consoleVisible()).apply();
+                            applyCleanScreen();
+                            break;
+                        case 1: showKamiNote(); break;
+                        case 2:
                             boolean face = !hudRing.isFaceMode();
                             hudRing.setFaceMode(face);
                             prefs().edit().putBoolean("hud_face", face).apply();
                             break;
-                        case 1: showBriefing(true); break;
-                        case 2: toggleContinuousListening(); break;
-                        case 3: toggleListening(); break;
-                        case 4: reply(remoteStatusText()); break;
-                        case 5: handleCommand("meri yaadein batao"); break;
-                        case 6: handleCommand("shortcuts batao"); break;
+                        case 3: showBriefing(true); break;
+                        case 4: toggleContinuousListening(); break;
+                        case 5: toggleListening(); break;
+                        case 6: reply(remoteStatusText()); break;
+                        case 7: handleCommand("meri yaadein batao"); break;
+                        case 8: handleCommand("shortcuts batao"); break;
                         default: break;
                     }
                 })
+                .setNegativeButton("Band karo", null)
+                .show();
+    }
+
+    // ---------- v8.9: saaf screen, mic toggle, noise, kami note ----------
+    private boolean consoleVisible() {
+        return !prefs().getBoolean("clean_screen",
+                V89Engine.cleanScreenDefault());
+    }
+
+    private void applyCleanScreen() {
+        int vis = consoleVisible() ? View.VISIBLE : View.GONE;
+        for (View v : consoleViews) v.setVisibility(vis);
+    }
+
+    private boolean noiseReduceOn() {
+        return prefs().getBoolean("noise_reduce",
+                V89Engine.noiseReduceDefault());
+    }
+
+    private V89Engine.MicState micState() {
+        if (listening) return V89Engine.MicState.LISTENING;
+        if (pendingUtterances > 0
+                || hudState == HudRingView.State.SPEAKING) {
+            return V89Engine.MicState.SPEAKING;
+        }
+        return V89Engine.MicState.MUTED;
+    }
+
+    private void refreshMicUi() {
+        V89Engine.MicState state = micMuted && !listening
+                ? V89Engine.MicState.MUTED : micState();
+        if (micButton != null) micButton.setText(V89Engine.micLabel(state));
+        if (roundMicButton != null) {
+            roundMicButton.setText(state == V89Engine.MicState.MUTED
+                    ? "\uD83D\uDD07" : "\uD83C\uDFA4");
+        }
+    }
+
+    /** Settings/CONTROLS se kami wali txt file dekho + share karo. */
+    private void showKamiNote() {
+        String text = v6Store.kamiTxtText();
+        new AlertDialog.Builder(this)
+                .setTitle("📝 Kami Note — improvements.txt")
+                .setMessage(text + "\n\nVoice se bolo: \"ye kami hai ...\" "
+                        + "ya \"note karo ...\" — yahi file me note hoga.")
+                .setPositiveButton("Share / export karo",
+                        (d, w) -> shareImprovements())
                 .setNegativeButton("Band karo", null)
                 .show();
     }
@@ -921,7 +993,7 @@ public class MainActivity extends Activity {
         footerView.setText("ENGINE " + engine + "  ·  MIC "
                 + (liveVoice != null && liveVoice.isRunning() ? "LIVE"
                 : listening ? "ACTIVE" : "READY")
-                + "  ·  JARVIS v8.8 · Created by Mexo");
+                + "  ·  JARVIS v8.9 · Created by Mexo");
     }
 
     private String networkLabel() {
@@ -1092,8 +1164,8 @@ public class MainActivity extends Activity {
             if (titleView != null) titleView.setText(female
                     ? femaleName().toUpperCase(Locale.ROOT) : "JARVIS");
             if (subtitleView != null) subtitleView.setText(female
-                    ? "v8.8 \u00b7 FEMALE CHARACTER \u00b7 Created by Mexo"
-                    : "v8.8 \u00b7 JARVIS CHARACTER \u00b7 Created by Mexo");
+                    ? "v8.9 \u00b7 FEMALE CHARACTER \u00b7 Created by Mexo"
+                    : "v8.9 \u00b7 JARVIS CHARACTER \u00b7 Created by Mexo");
             if (taglineView != null) taglineView.setText(female
                     ? "\u201CMain hamesha aapke saath hu, Mexo.\u201D"
                     : "\u201CThere are no strings on me.\u201D");
@@ -1385,6 +1457,25 @@ public class MainActivity extends Activity {
         searchBox.setChecked(googleSearchOn());
         box.addView(searchBox);
 
+        // v8.9: bahar ka shor kam + saaf screen + kami note + wake sachchai
+        CheckBox noiseBox = new CheckBox(this);
+        noiseBox.setText("Noise kam karo (bahar ki awaaz kam sune)");
+        noiseBox.setChecked(noiseReduceOn());
+        box.addView(noiseBox);
+        CheckBox cleanBox = new CheckBox(this);
+        cleanBox.setText("Saaf chat screen (console panels chhupe rahein)");
+        cleanBox.setChecked(!consoleVisible());
+        box.addView(cleanBox);
+        Button kamiBtn = smallButton("📝 Kami Note dekho (improvements.txt)");
+        kamiBtn.setOnClickListener(v -> showKamiNote());
+        box.addView(kamiBtn);
+        TextView wakeNote = new TextView(this);
+        wakeNote.setText("\nHey Zeno / Hey Jarvis (app band/screen off par)\n"
+                + V89Engine.wakeLimitText());
+        wakeNote.setTextSize(13);
+        wakeNote.setPadding(0, dp(8), 0, dp(4));
+        box.addView(wakeNote);
+
         TextView memoryInfo = new TextView(this);
         memoryInfo.setText("Yaad: " + memory.factCount() + " baatein, "
                 + memory.historyCount() + " purani baat-cheet lines. "
@@ -1657,7 +1748,7 @@ public class MainActivity extends Activity {
         box.addView(tgChannel);
 
         TextView charLabel = new TextView(this);
-        charLabel.setText("\nCharacter (v8.8)\nApp khulte hi female character pehle aati hai. "
+        charLabel.setText("\nCharacter (v8.9)\nApp khulte hi female character pehle aati hai. "
                 + "Switch button ya voice se badlo: \"Jarvis ko bulao\" / \"Zeno ko bulao\". "
                 + "Dono ki memory alag hai.");
         charLabel.setTextSize(13);
@@ -1673,7 +1764,7 @@ public class MainActivity extends Activity {
                 isFemaleCharacter() ? DualCharacter.MALE : DualCharacter.FEMALE, true));
         box.addView(charSwitchBtn);
         TextView aboutNote = new TextView(this);
-        aboutNote.setText("\nAbout\nJarvis + Zeno v8.8 (JARVIS system) — Created by Mexo.\n"
+        aboutNote.setText("\nAbout\nJarvis + Zeno v8.9 (JARVIS system) — Created by Mexo.\n"
                 + "Mujhe Mexo ne banaya hai, Sir. Main Mexo ka personal JARVIS hu.");
         aboutNote.setTextSize(13);
         aboutNote.setPadding(0, dp(10), 0, dp(4));
@@ -1698,6 +1789,8 @@ public class MainActivity extends Activity {
                     getSharedPreferences("jarvis_prefs", MODE_PRIVATE).edit()
                             .putBoolean("auto_memory", memoryBox.isChecked())
                             .putBoolean("google_search_answer", searchBox.isChecked())
+                            .putBoolean("noise_reduce", noiseBox.isChecked())
+                            .putBoolean("clean_screen", cleanBox.isChecked())
                             .putBoolean("briefing_on_open", briefingBox.isChecked())
                             .putBoolean("provider_on", providerBox.isChecked())
                             .putString("provider_endpoint",
@@ -1717,6 +1810,7 @@ public class MainActivity extends Activity {
                     String fn = femaleNameInput.getText().toString().trim();
                     if (!fn.isEmpty()) prefs().edit().putString("female_name", fn).apply();
                     applyCharacterUi();
+                    applyCleanScreen();
                     prefs().edit().putString("iot_webhook",
                             iotUrl.getText().toString().trim())
                             .putString("tg_channel",
@@ -1985,6 +2079,7 @@ public class MainActivity extends Activity {
                 tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
                     @Override public void onStart(String id) {
                         if (!listening) setHudState(HudRingView.State.SPEAKING);
+                        runOnUiThread(() -> refreshMicUi());
                     }
                     @Override public void onRangeStart(String id, int start, int end, int frame) {
                         // TTS bata raha hai kaunsa hissa bol raha hai:
@@ -2014,7 +2109,7 @@ public class MainActivity extends Activity {
                     setHudState(HudRingView.State.IDLE);
                 }
                 // Baat-cheet mode: jawab khatam, turant dobara suno.
-                if (conversationMode && !listening && !micTestMode
+                if (conversationMode && !micMuted && !listening && !micTestMode
                         && (liveVoice == null || !liveVoice.isRunning())) {
                     uiHandler.postDelayed(() -> {
                         if (conversationMode && !listening) startListening(false);
@@ -2038,6 +2133,7 @@ public class MainActivity extends Activity {
             AudioRecord rec = null;
             AcousticEchoCanceler aec = null;
             NoiseSuppressor ns = null;
+            AutomaticGainControl agc = null;
             try {
                 int minBuf = AudioRecord.getMinBufferSize(16000,
                         AudioFormat.CHANNEL_IN_MONO,
@@ -2049,13 +2145,18 @@ public class MainActivity extends Activity {
                 if (rec.getState() != AudioRecord.STATE_INITIALIZED) return;
                 bargeInRecorder = rec;
                 try {
+                    boolean noiseOn = noiseReduceOn();
                     if (AcousticEchoCanceler.isAvailable()) {
                         aec = AcousticEchoCanceler.create(rec.getAudioSessionId());
-                        if (aec != null) aec.setEnabled(true);
+                        if (aec != null) aec.setEnabled(noiseOn);
                     }
                     if (NoiseSuppressor.isAvailable()) {
                         ns = NoiseSuppressor.create(rec.getAudioSessionId());
-                        if (ns != null) ns.setEnabled(true);
+                        if (ns != null) ns.setEnabled(noiseOn);
+                    }
+                    if (AutomaticGainControl.isAvailable()) {
+                        agc = AutomaticGainControl.create(rec.getAudioSessionId());
+                        if (agc != null) agc.setEnabled(noiseOn);
                     }
                 } catch (Exception ignored) { }
                 rec.startRecording();
@@ -2091,6 +2192,7 @@ public class MainActivity extends Activity {
                 catch (Exception ignored) { }
                 try { if (aec != null) aec.release(); } catch (Exception ignored) { }
                 try { if (ns != null) ns.release(); } catch (Exception ignored) { }
+                try { if (agc != null) agc.release(); } catch (Exception ignored) { }
                 if (bargeInRecorder == rec) bargeInRecorder = null;
             }
         }, "jarvis-barge-in").start();
@@ -2125,6 +2227,7 @@ public class MainActivity extends Activity {
     }
 
     private void interruptAll() {
+        micMuted = true;
         conversationMode = false;
         stopSpeaking();
         continuousListening = false;
@@ -2137,7 +2240,8 @@ public class MainActivity extends Activity {
             liveButton.setText("LIVE VOICE");
         }
         setHudState(HudRingView.State.IDLE);
-        statusView.setText("Interrupted");
+        statusView.setText(V89Engine.micStatus(V89Engine.MicState.MUTED));
+        refreshMicUi();
     }
 
     private void applyEmotionVoice(String emotion) {
@@ -2244,19 +2348,28 @@ public class MainActivity extends Activity {
     }
 
     private void toggleListening() {
-        if (listening) {
+        // v8.9 mic toggle: sunte/bolte waqt dabao = MUTE, mute par dabao
+        // = sunna shuru + reply. Haalat button par saaf dikhti hai.
+        V89Engine.MicState next = V89Engine.micTap(
+                micMuted && !listening ? V89Engine.MicState.MUTED : micState());
+        if (next == V89Engine.MicState.MUTED) {
+            micMuted = true;
             conversationMode = false;
             continuousListening = false;
-            if (recognizer != null) {
+            stopSpeaking();
+            if (recognizer != null && listening) {
                 try { recognizer.stopListening(); } catch (Exception ignored) { }
             }
             stopUiListening();
-            statusView.setText("Ready");
+            setHudState(HudRingView.State.IDLE);
+            statusView.setText(V89Engine.micStatus(V89Engine.MicState.MUTED));
+            refreshMicUi();
             return;
         }
-        // MIC dabana = baat-cheet mode ON. Bol raha ho to turant ruk kar suno.
+        micMuted = false;
         conversationMode = true;
         stopSpeaking();
+        refreshMicUi();
         startListening(false);
     }
 
@@ -2266,6 +2379,12 @@ public class MainActivity extends Activity {
      * hota tha, aur hi-IN fail ho to koi fallback nahi tha.
      */
     private void startListening(boolean testMode) {
+        if (micMuted && !testMode) {
+            statusView.setText(V89Engine.micStatus(V89Engine.MicState.MUTED));
+            refreshMicUi();
+            return;
+        }
+        listenStartedAt = System.currentTimeMillis();
         micTestMode = testMode;
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
                 != PackageManager.PERMISSION_GRANTED) {
@@ -2395,7 +2514,13 @@ public class MainActivity extends Activity {
                 prefs().edit().putString("mic_lang", lang).apply();
                 boolean test = micTestMode;
                 micTestMode = false;
+                long heardMs = listenStartedAt > 0
+                        ? System.currentTimeMillis() - listenStartedAt : -1;
                 stopUiListening();
+                if (heardMs >= 0) {
+                    statusView.setText("Suna " + V89Engine.latencyLabel(heardMs)
+                            + " me — jawab de raha hu");
+                }
                 if (heard.isEmpty()) {
                     reply("Kuch suna nahi, Sir. MIC dabakar dobara bolo.");
                 } else if (test) {
@@ -2411,6 +2536,20 @@ public class MainActivity extends Activity {
                         && !list.get(0).trim().isEmpty()) {
                     heardSpeech = true;
                     lastPartial = list.get(0).trim();
+                    if (V89Engine.partialFastCommand(lastPartial)) {
+                        micMuted = true;
+                        conversationMode = false;
+                        stopSpeaking();
+                        if (recognizer != null) {
+                            try { recognizer.stopListening(); }
+                            catch (Exception ignored) { }
+                        }
+                        stopUiListening();
+                        statusView.setText(
+                                V89Engine.micStatus(V89Engine.MicState.MUTED));
+                        refreshMicUi();
+                        return;
+                    }
                     String shown = lastPartial.length() > 42
                             ? lastPartial.substring(0, 42) + "..." : lastPartial;
                     runOnUiThread(() -> statusView.setText("🎤 " + shown));
@@ -2431,13 +2570,13 @@ public class MainActivity extends Activity {
             intent.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true);
         }
         // Tez reply: bolna rukte hi ~0.9s me jawab shuru.
-        intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 900);
-        intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 650);
+        intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 750);
+        intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 550);
         intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 0);
         intent.putExtra(RecognizerIntent.EXTRA_PROMPT, "Bolo Sir, sun raha hoon");
         // UI turant Listening dikhaye, onReady ka intezaar nahi.
         listening = true;
-        micButton.setText("■ STOP");
+        refreshMicUi();
         setHudState(HudRingView.State.LISTENING);
         statusView.setText("Listening... bolo Sir 🎤");
         try {
@@ -2496,7 +2635,7 @@ public class MainActivity extends Activity {
                 && !heardSpeech) {
             stopUiListening();
             uiHandler.postDelayed(() -> {
-                if ((continuousListening || conversationMode) && !listening) {
+                if ((continuousListening || conversationMode) && !micMuted && !listening) {
                     startListening(false);
                 }
             }, 500);
@@ -2507,7 +2646,7 @@ public class MainActivity extends Activity {
                 || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT)) {
             stopUiListening();
             uiHandler.postDelayed(() -> {
-                if (continuousListening && !listening) startListening(false);
+                if (continuousListening && !micMuted && !listening) startListening(false);
             }, 600);
             return;
         }
@@ -2581,7 +2720,7 @@ public class MainActivity extends Activity {
         listening = false;
         abandonMicAudioFocus();
         if (hudRing != null) hudRing.setAudioLevel(0f);
-        micButton.setText("● MIC");
+        refreshMicUi();
         setHudState(HudRingView.State.IDLE);
     }
 
@@ -4888,6 +5027,7 @@ public class MainActivity extends Activity {
         liveEverReady = false;
         liveButton.setText("■ LIVE ON");
         setHudState(HudRingView.State.LISTENING);
+        liveVoice.setNoiseReduce(noiseReduceOn());
         liveVoice.start(store.getApiKey(), voice, system, liveTools(),
                 prefs().getString("live_model", null));
     }
@@ -5819,10 +5959,11 @@ public class MainActivity extends Activity {
             if (Build.VERSION.SDK_INT >= 26) startForegroundService(i);
             else startService(i);
             prefs().edit().putBoolean("system_on", true).apply();
-            reply("System ON, Sir. Ab main hamesha sun raha hoon — "
-                    + "\"Hey Ultron\" bolo, main jaag jaunga. "
-                    + "Band karne ke liye bolo \"system band karo\" ya button dabao. "
-                    + "Dhyaan rahe, battery thodi zyada lagegi.");
+            reply("System ON, Mexo. Screen off par bhi \"Hey Zeno\" ya "
+                    + "\"Hey Jarvis\" bolo, wahi character jawab dega aur "
+                    + "command karega. Band karne ke liye bolo "
+                    + "\"system band karo\" ya button dabao. "
+                    + V89Engine.wakeLimitText());
         } catch (Exception e) {
             reply("System ON nahi hua, Sir: " + e.getMessage());
         }
@@ -5870,13 +6011,38 @@ public class MainActivity extends Activity {
             intent.removeExtra("v6_schedule_id");
             runScheduledPost(scheduleId);
         }
+        String wakeWho = intent.getStringExtra("v6_wake_character");
+        if (wakeWho != null && !wakeWho.isEmpty()) {
+            intent.removeExtra("v6_wake_character");
+            if ("zeno".equals(wakeWho) && !isFemaleCharacter()) {
+                switchCharacter(DualCharacter.FEMALE, false);
+            } else if ("jarvis".equals(wakeWho) && isFemaleCharacter()) {
+                switchCharacter(DualCharacter.MALE, false);
+            }
+            micMuted = false;
+            conversationMode = true;
+        }
         String voiceCmd = intent.getStringExtra("v6_voice_command");
         if (voiceCmd != null && !voiceCmd.isEmpty()) {
             intent.removeExtra("v6_voice_command");
-            if ("__wake__".equals(voiceCmd)) {
-                reply("Boliye, Sir. Main sun raha hoon.");
+            if (voiceCmd.startsWith("__wake__")) {
+                // "Hey Zeno" / "Hey Jarvis": wahi character saamne aaye.
+                String who = voiceCmd.contains(":")
+                        ? voiceCmd.substring(voiceCmd.indexOf(':') + 1) : "";
+                if ("zeno".equals(who) && !isFemaleCharacter()) {
+                    switchCharacter(DualCharacter.FEMALE, false);
+                } else if ("jarvis".equals(who) && isFemaleCharacter()) {
+                    switchCharacter(DualCharacter.MALE, false);
+                }
+                micMuted = false;
+                conversationMode = true;
+                reply(isFemaleCharacter()
+                        ? "Boliye Mexo, main sun rahi hu."
+                        : "Boliye, Sir. Main sun raha hoon.");
                 uiHandler.postDelayed(() -> startListening(false), 900);
             } else if (voiceCmd.startsWith("__ringing__:")) {
+                micMuted = false;
+                conversationMode = true;
                 String name = voiceCmd.substring("__ringing__:".length());
                 routeTag = "[OFFLINE]";
                 reply("Mexo Sir, " + name + " ka call aa raha hai. "
@@ -5955,13 +6121,15 @@ public class MainActivity extends Activity {
         String note = V6Engine.improvementNote(cmd);
         if (note != null) {
             boolean ok = v6Store.addImprovement(note);
-            reply(ok ? "Improvement list me likh liya, Sir: \"" + note
-                    + "\". \"Improvement list batao\" bolo to suna dunga."
-                    : "Note save nahi hua, Sir. Dobara bolo.");
+            reply(ok ? "Kami note kar li, Mexo: \"" + note
+                    + "\". improvements.txt me tareekh ke saath likh di hai. "
+                    + "\"Kami list batao\" bolo to suna dunga, Settings me "
+                    + "Kami Note se file dekh/share bhi sakte ho."
+                    : "Note save nahi hua, Mexo. Dobara bolo.");
             return true;
         }
-        if (has(s, "improvement share", "improvement list share",
-                "improvement bhejo")) {
+        if (V89Engine.isKamiShare(cmd) || has(s, "improvement share",
+                "improvement list share", "improvement bhejo")) {
             shareImprovements();
             return true;
         }
@@ -6129,6 +6297,8 @@ public class MainActivity extends Activity {
                         "Play Store khol diya, Sir.");
             }
         };
+        micMuted = false;
+        conversationMode = true;
         uiHandler.postDelayed(() -> startListening(false), 2200);
     }
 
@@ -6272,7 +6442,9 @@ public class MainActivity extends Activity {
             reply(task.recipient + " ko " + task.app + " par \""
                     + task.message + "\" bhej du, Sir? Bolo haan ya na. "
                     + "(Bina poochhe bhejna ho to bolo \"bina confirm bhejo\")");
-            uiHandler.postDelayed(() -> startListening(false), 2200);
+            micMuted = false;
+        conversationMode = true;
+        uiHandler.postDelayed(() -> startListening(false), 2200);
             return;
         }
         bypassConfirmOnce = false;
@@ -6643,16 +6815,17 @@ public class MainActivity extends Activity {
 
     // ---------- 9. Improvement share ----------
     private void shareImprovements() {
-        String text = v6Store.improvementsText();
+        String text = v6Store.kamiTxtText();
         Intent share = new Intent(Intent.ACTION_SEND);
         share.setType("text/plain");
-        share.putExtra(Intent.EXTRA_SUBJECT, "JARVIS Improvements — Mexo");
+        share.putExtra(Intent.EXTRA_SUBJECT, "improvements.txt — Mexo ki Kami Note");
         share.putExtra(Intent.EXTRA_TEXT, text);
         try {
-            startActivity(Intent.createChooser(share, "Improvement list bhejo"));
-            reply("Improvement list share karne ke liye khol di, Sir.");
+            startActivity(Intent.createChooser(share, "improvements.txt bhejo"));
+            reply("Kami wali file (improvements.txt) share karne ke liye "
+                    + "khol di, Mexo.");
         } catch (Exception e) {
-            reply("Share nahi khula, Sir. List yahi hai:\n" + text);
+            reply("Share nahi khula, Mexo. File yahi hai:\n" + text);
         }
     }
 

@@ -1,6 +1,33 @@
-# JARVIS v8.8 — Test Report
+# JARVIS v8.9 — Test Report
 
 Mexo ki shart: pehle proper test, phir APK. Ye report wahi hai.
+
+## v8.9 Saaf chat, mic mute, kami txt, Hey Zeno/Jarvis
+
+- Noise: barge-in + live voice me NoiseSuppressor +
+  AcousticEchoCanceler + AutomaticGainControl, Settings toggle
+  default ON. SpeechRecognizer ka apna audio session alag hota hai,
+  isliye recognizer par effect seedha nahi lagta — ye limit hai,
+  phone ka recognizer khud noise handling karta hai.
+- Fast: silence 750/550ms (400-500 wali purani galti se upar),
+  partial fast command (ruko/mute), latency label status me.
+- Saaf screen: console panels default GONE, CONTROLS/Settings se
+  toggle; chat + character + mic saamne.
+- Kami txt: V89Engine.kamiNote parse, V6Store improvements.txt
+  (purani IMPROVEMENTS.md migrate), Settings/CONTROLS se dekho/share.
+  PC core/v89.py + data/improvements.txt + drawer button.
+- Mic toggle: V89Engine.MicState, bolte/sunte dabao = mute,
+  mute dabao = sunna+reply, label saaf.
+- Wake: Hey Zeno/Hey Jarvis dono, character switch + awaaz,
+  BootReceiver restart par, error backoff battery ke liye.
+  Limit app/README me saaf: Vivo Unrestricted + Auto-start,
+  force-stop/power-off par nahi chalega.
+- Naye test: Java TestV15 38 + PC test_pc_v89 21.
+  Kul 685 pass, 0 fail (Java 359 + PC 326).
+- Preview V89-Clean-Chat-Preview.png dekh ke verify: Zeno poora
+  chehra, MIC OFF/MUTE saaf, chat, demo label.
+- Build v8.9 versionCode 22, wahi keystore, apksigner v2/v3 PASS.
+  Asal device par noise/wake/mic Mexo ke phone par confirm hoga.
 
 ## v8.8 Zeno 2D wapas, Jarvis 3D barkarar
 

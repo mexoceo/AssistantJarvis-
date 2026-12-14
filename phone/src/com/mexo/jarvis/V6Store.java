@@ -15,8 +15,10 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * v6.0 local stores: improvement list (IMPROVEMENTS.md) aur
- * scheduled posts. Sab phone ke andar, koi server nahi.
+ * v6.0 local stores: kami/improvement list aur scheduled posts.
+ * v8.9: kami wali file ab improvements.txt hai (Settings me dikhti hai,
+ * share hoti hai). Purani IMPROVEMENTS.md ki list pehli baar txt me
+ * aa jati hai. Sab phone ke andar, koi server nahi.
  */
 public class V6Store {
 
@@ -26,22 +28,49 @@ public class V6Store {
         this.ctx = ctx.getApplicationContext();
     }
 
-    // ---------- Improvement list ----------
+    // ---------- Kami note: improvements.txt ----------
     public File improvementsFile() {
+        return new File(ctx.getFilesDir(), "improvements.txt");
+    }
+
+    private File legacyImprovementsFile() {
         return new File(ctx.getFilesDir(), "IMPROVEMENTS.md");
+    }
+
+    /** Purani md list txt me le aao (ek hi baar), phir txt hi asal file hai. */
+    public synchronized void ensureKamiTxt() {
+        try {
+            File txt = improvementsFile();
+            if (txt.exists() && txt.length() > 0) return;
+            StringBuilder sb = new StringBuilder(V89Engine.KAMI_HEADER);
+            File legacy = legacyImprovementsFile();
+            if (legacy.exists()) {
+                try (BufferedReader r = new BufferedReader(new InputStreamReader(
+                        new FileInputStream(legacy), StandardCharsets.UTF_8))) {
+                    String line;
+                    while ((line = r.readLine()) != null) {
+                        if (line.trim().startsWith("- [")) {
+                            sb.append(line.trim()).append("\n");
+                        }
+                    }
+                }
+            }
+            try (FileOutputStream out = new FileOutputStream(txt)) {
+                out.write(sb.toString().getBytes(StandardCharsets.UTF_8));
+            }
+        } catch (Exception ignored) { }
     }
 
     public synchronized boolean addImprovement(String note) {
         if (note == null || note.trim().isEmpty()) return false;
         try {
-            File f = improvementsFile();
-            boolean fresh = !f.exists() || f.length() == 0;
+            ensureKamiTxt();
             String stamp = new SimpleDateFormat("yyyy-MM-dd HH:mm",
                     Locale.ENGLISH).format(new Date());
-            String line = (fresh ? "# JARVIS Improvements — Mexo ki list\n\n" : "")
-                    + "- [ ] " + note.trim() + "  (" + stamp + ")\n";
-            try (FileOutputStream out = new FileOutputStream(f, true)) {
-                out.write(line.getBytes(StandardCharsets.UTF_8));
+            try (FileOutputStream out = new FileOutputStream(
+                    improvementsFile(), true)) {
+                out.write(V89Engine.kamiLine(note, stamp)
+                        .getBytes(StandardCharsets.UTF_8));
             }
             return true;
         } catch (Exception e) {
@@ -49,7 +78,23 @@ public class V6Store {
         }
     }
 
+    /** Poori improvements.txt ka text (Settings me dikhane/share ke liye). */
+    public synchronized String kamiTxtText() {
+        ensureKamiTxt();
+        try (BufferedReader r = new BufferedReader(new InputStreamReader(
+                new FileInputStream(improvementsFile()),
+                StandardCharsets.UTF_8))) {
+            StringBuilder sb = new StringBuilder();
+            String line;
+            while ((line = r.readLine()) != null) sb.append(line).append("\n");
+            return sb.toString().trim();
+        } catch (Exception e) {
+            return V89Engine.KAMI_HEADER.trim();
+        }
+    }
+
     public synchronized List<String> improvements() {
+        ensureKamiTxt();
         List<String> out = new ArrayList<>();
         File f = improvementsFile();
         if (!f.exists()) return out;
@@ -69,10 +114,11 @@ public class V6Store {
     public String improvementsText() {
         List<String> items = improvements();
         if (items.isEmpty()) {
-            return "Improvement list khaali hai, Sir. Bolo: "
-                    + "\"improvement note karo ...\" to main likh lunga.";
+            return "Kami list khaali hai, Mexo. Bolo: "
+                    + "\"ye kami hai ...\" ya \"note karo ...\" to "
+                    + "improvements.txt me likh dunga.";
         }
-        StringBuilder sb = new StringBuilder("Improvement list, Sir — "
+        StringBuilder sb = new StringBuilder("Kami list (improvements.txt), Mexo — "
                 + items.size() + " baatein:\n");
         for (int i = 0; i < items.size(); i++) {
             sb.append(i + 1).append(". ").append(items.get(i)).append("\n");

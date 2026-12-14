@@ -7,6 +7,7 @@ import android.media.AudioRecord;
 import android.media.AudioTrack;
 import android.media.MediaRecorder;
 import android.media.audiofx.AcousticEchoCanceler;
+import android.media.audiofx.AutomaticGainControl;
 import android.media.audiofx.NoiseSuppressor;
 import android.util.Base64;
 
@@ -69,6 +70,11 @@ public class LiveVoiceClient {
     private AudioTrack player;
     private AcousticEchoCanceler echoCanceler;
     private NoiseSuppressor noiseSuppressor;
+    private AutomaticGainControl gainControl;
+    private boolean noiseReduce = true;
+
+    /** v8.9: bahar ka shor kam karna ON/OFF (Settings se). */
+    public void setNoiseReduce(boolean on) { noiseReduce = on; }
     private final LinkedBlockingQueue<byte[]> playQueue = new LinkedBlockingQueue<>();
     private String apiKey;
     private String cachedModel;
@@ -528,12 +534,17 @@ public class LiveVoiceClient {
                     if (AcousticEchoCanceler.isAvailable()) {
                         echoCanceler = AcousticEchoCanceler.create(
                                 recorder.getAudioSessionId());
-                        if (echoCanceler != null) echoCanceler.setEnabled(true);
+                        if (echoCanceler != null) echoCanceler.setEnabled(noiseReduce);
                     }
                     if (NoiseSuppressor.isAvailable()) {
                         noiseSuppressor = NoiseSuppressor.create(
                                 recorder.getAudioSessionId());
-                        if (noiseSuppressor != null) noiseSuppressor.setEnabled(true);
+                        if (noiseSuppressor != null) noiseSuppressor.setEnabled(noiseReduce);
+                    }
+                    if (AutomaticGainControl.isAvailable()) {
+                        gainControl = AutomaticGainControl.create(
+                                recorder.getAudioSessionId());
+                        if (gainControl != null) gainControl.setEnabled(noiseReduce);
                     }
                 } catch (Exception ignored) { }
                 recorder.startRecording();
@@ -697,6 +708,8 @@ public class LiveVoiceClient {
         try { if (echoCanceler != null) echoCanceler.release(); }
         catch (Exception ignored) { }
         try { if (noiseSuppressor != null) noiseSuppressor.release(); }
+        catch (Exception ignored) { }
+        try { if (gainControl != null) gainControl.release(); }
         catch (Exception ignored) { }
         recorder = null;
         player = null;

@@ -3,6 +3,35 @@
 Mexo ka personal JARVIS assistant — **phone ke liye bhi, PC ke liye bhi.**
 Hinglish samajhta hai, gehri **male** awaaz me bolta hai, sab kuch free hai.
 
+## v8.9 — Saaf chat screen, mic mute toggle, kami txt, Hey Zeno/Jarvis
+
+Mexo ki nayi spec:
+- **Noise kam**: NoiseSuppressor + AcousticEchoCanceler +
+  AutomaticGainControl (barge-in + live voice), Settings me
+  "Noise kam karo" on/off, default ON. Bahar ki awaaz kam pakdega.
+- **Fast communication**: silence 750/550ms, partial par pakke chhote
+  command (ruko/mute) turant, status me latency (⚡ ms), offline
+  jawab pehle.
+- **Saaf screen**: app khulte hi Zeno character + chat voice se.
+  Console panels (telemetry/status/memory/tasks/briefing/quick)
+  default chhupe, CONTROLS se dikhao. Settings/API KEY saaf upar.
+- **Kami Note txt**: bolo "ye kami hai ..." ya "note karo ..." —
+  improvements.txt me tareekh ke saath note. Settings/CONTROLS me
+  "Kami Note (improvements.txt)" se file dekho, share/export karo.
+  Purani improvement list isi txt me aa gayi. PC par
+  data/improvements.txt.
+- **Mic toggle**: mic ek touch = sunna shuru + reply, dobara touch
+  = MUTE (bolte waqt bhi ruk jayega). Button par MIC OFF / MUTE
+  saaf dikhta hai.
+- **Hey Zeno / Hey Jarvis**: SYSTEM ON foreground service screen off
+  par bhi sunta hai, wahi character jawab + command karta hai.
+  Phone restart par bhi wapas uth jata hai. SACH: Vivo battery
+  Unrestricted + Auto-start ON chahiye; force-stop ke baad nahi
+  chalega; phone poora band (power off) ho to koi app nahi chal
+  sakta. Battery thodi zyada lagegi.
+- Zeno 2D pehle jaisi, Jarvis 3D — barkarar. Preview:
+  V89-Clean-Chat-Preview.png (demo label).
+
 ## v8.8 — Zeno pehle jaisi 2D, Jarvis 3D
 
 Mexo ke bolne par Zeno ko pehle wala 2D jeevant chehra wapas kar diya

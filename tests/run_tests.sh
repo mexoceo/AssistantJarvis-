@@ -17,7 +17,8 @@ javac -encoding UTF-8 -d /tmp/jarvis-test-classes \
   phone/src/com/mexo/jarvis/FaceAnim.java \
   phone/src/com/mexo/jarvis/Head3D.java \
   phone/src/com/mexo/jarvis/AppAutomation.java \
-  tests/TestV5.java tests/TestV6.java tests/TestV7.java tests/TestV8.java tests/TestV9.java tests/TestV10.java tests/TestV11.java tests/TestV12.java tests/TestV13.java tests/TestV14.java
+  phone/src/com/mexo/jarvis/V89Engine.java \
+  tests/TestV5.java tests/TestV6.java tests/TestV7.java tests/TestV8.java tests/TestV9.java tests/TestV10.java tests/TestV11.java tests/TestV12.java tests/TestV13.java tests/TestV14.java tests/TestV15.java
 java -cp /tmp/jarvis-test-classes TestV5
 java -cp /tmp/jarvis-test-classes TestV6
 java -cp /tmp/jarvis-test-classes TestV7
@@ -28,6 +29,7 @@ java -cp /tmp/jarvis-test-classes TestV11
 java -cp /tmp/jarvis-test-classes TestV12
 java -cp /tmp/jarvis-test-classes TestV13
 java -cp /tmp/jarvis-test-classes TestV14
+java -cp /tmp/jarvis-test-classes TestV15
 echo "== PC mock tests =="
 python3 tests/test_pc_v5.py
 python3 tests/test_pc_v6.py
@@ -38,5 +40,6 @@ python3 tests/test_pc_jarvis.py
 python3 tests/test_pc_3d.py
 python3 tests/test_pc_automation.py
 python3 tests/test_pc_v88.py
+python3 tests/test_pc_v89.py
 if [ -f tests/test_pc_memory.py ]; then python3 tests/test_pc_memory.py; fi
 echo "ALL TESTS PASS"

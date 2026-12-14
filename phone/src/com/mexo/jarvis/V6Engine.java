@@ -26,6 +26,7 @@ public final class V6Engine {
         if (s.startsWith("ultron ")) s = s.substring(7).trim();
         if (s.startsWith("hey ultron")) s = s.substring(10).trim();
         if (s.startsWith("hey jarvis")) s = s.substring(10).trim();
+        if (s.startsWith("hey zeno")) s = s.substring(8).trim();
         return s;
     }
 
@@ -50,15 +51,14 @@ public final class V6Engine {
                 "always listening off", "wake word off", "so jao ultron");
     }
 
-    /** Wake phrase mila? "hey ultron", "ultron suno", "hey jarvis". */
+    /** Wake phrase mila? "hey zeno", "hey jarvis", "hey ultron". */
     public static boolean isWakePhrase(String raw) {
-        if (raw == null) return false;
-        String s = raw.toLowerCase(Locale.ROOT)
-                .replaceAll("[?.!,]", " ").replaceAll("\\s+", " ").trim();
-        return s.contains("hey ultron") || s.contains("hi ultron")
-                || s.contains("hello ultron") || s.equals("ultron")
-                || s.contains("ultron suno") || s.contains("hey jarvis")
-                || s.contains("jarvis suno");
+        return V89Engine.isWake(raw);
+    }
+
+    /** Wake se kaunsa character? "zeno" / "jarvis" / null. */
+    public static String wakeCharacter(String raw) {
+        return V89Engine.wakeCharacter(raw);
     }
 
     /** Wake ke baad wala command, warna khali. "hey ultron battery batao" -> "battery batao" */
@@ -66,8 +66,10 @@ public final class V6Engine {
         if (raw == null) return "";
         String s = raw.trim();
         String low = s.toLowerCase(Locale.ROOT);
-        String[] wakes = {"hey ultron", "hi ultron", "hello ultron",
-                "ultron suno", "hey jarvis", "jarvis suno", "ultron", "jarvis"};
+        String[] wakes = {"hey zeno", "hi zeno", "hello zeno", "zeno suno",
+                "hey ultron", "hi ultron", "hello ultron",
+                "ultron suno", "hey jarvis", "hi jarvis", "hello jarvis",
+                "jarvis suno", "ultron", "jarvis"};
         for (String w : wakes) {
             int i = low.indexOf(w);
             if (i >= 0) {
@@ -219,6 +221,8 @@ public final class V6Engine {
 
     // ---------- 9. Improvement list ----------
     public static String improvementNote(String raw) {
+        String kami = V89Engine.kamiNote(raw);
+        if (kami != null) return kami;
         String s = norm(raw);
         String[] marks = {"improvement note karo", "improvement likho",
                 "improvement add karo", "sudhaar note karo",
@@ -237,7 +241,8 @@ public final class V6Engine {
     public static boolean isImprovementList(String raw) {
         String s = norm(raw);
         return has(s, "improvement list", "improvements batao",
-                "sudhaar list", "kya sudharna hai", "improvement batao");
+                "sudhaar list", "kya sudharna hai", "improvement batao")
+                || V89Engine.isKamiList(raw);
     }
 
     /** Naya feature jo code maange -> improvement list, jhootha vaada nahi. */

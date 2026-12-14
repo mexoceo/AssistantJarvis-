@@ -27,12 +27,15 @@ import java.util.ArrayList;
 import java.util.Locale;
 
 /**
- * v6.0 SYSTEM ON mode.
- * Foreground service: "Hey Ultron" wake word sunta rehta hai, call aaye
- * to naam bolke batata hai. Voice se "system band karo" ya notification
- * ke OFF button se band. Battery zyada lagegi — UI me saaf bataya gaya hai.
- * Vivo jaise phone background app maar sakte hain; battery Unrestricted
- * + Auto-start ON rakhna hoga (Settings me button diya hai).
+ * SYSTEM ON mode (v8.9).
+ * Foreground service: screen off par bhi "Hey Zeno" / "Hey Jarvis"
+ * sunta rehta hai, wahi character jawab deta hai aur command karta hai.
+ * Call aaye to naam bolke batata hai. Voice se "system band karo" ya
+ * notification ke OFF button se band.
+ * SACH: Vivo battery Unrestricted + Auto-start ON chahiye, warna phone
+ * app ko maar dega. Force-stop ke baad nahi chalega, aur phone poora
+ * band (power off) ho to koi app nahi chal sakta. Battery thodi zyada
+ * lagegi — galti par dheere retry karke battery bachata hai.
  */
 public class SystemService extends Service {
 
@@ -55,6 +58,8 @@ public class SystemService extends Service {
     private PhoneStateListener legacyListener;
     private boolean listening = false;
     private long lastWakeAt = 0;
+    private int errorStreak = 0;
+    private boolean partialWakeStopped = false;
 
     @Override
     public IBinder onBind(Intent intent) { return null; }
@@ -117,8 +122,8 @@ public class SystemService extends Service {
                 (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
         if (nm != null && nm.getNotificationChannel(CHANNEL) == null) {
             NotificationChannel ch = new NotificationChannel(CHANNEL,
-                    "ULTRON System", NotificationManager.IMPORTANCE_LOW);
-            ch.setDescription("System ON: Hey Ultron wake word sun raha hai");
+                    "JARVIS + Zeno System", NotificationManager.IMPORTANCE_LOW);
+            ch.setDescription("System ON: Hey Zeno / Hey Jarvis sun raha hai");
             nm.createNotificationChannel(ch);
         }
     }
@@ -134,8 +139,9 @@ public class SystemService extends Service {
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         return new Notification.Builder(this, CHANNEL)
                 .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-                .setContentTitle("ULTRON System ON")
-                .setContentText("\"Hey Ultron\" bolo, main sun raha hoon, Sir.")
+                .setContentTitle("JARVIS + Zeno System ON")
+                .setContentText("\"Hey Zeno\" ya \"Hey Jarvis\" bolo — "
+                        + "screen off par bhi sun raha hu.")
                 .setContentIntent(content)
                 .addAction(new Notification.Action.Builder(null, "SYSTEM OFF",
                         stopPending).build())
@@ -160,8 +166,22 @@ public class SystemService extends Service {
     }
 
     private void speak(String text) {
+        speakAs(text, null);
+    }
+
+    /** Wake wale character ki awaaz me bolo (Zeno naram, Jarvis gehra). */
+    private void speakAs(String text, String who) {
         if (tts != null && ttsReady) {
-            tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "ultron-sys");
+            try {
+                if ("zeno".equals(who)) {
+                    tts.setPitch(1.15f);
+                    tts.setSpeechRate(0.95f);
+                } else if ("jarvis".equals(who)) {
+                    tts.setPitch(0.60f);
+                    tts.setSpeechRate(0.92f);
+                }
+            } catch (Exception ignored) { }
+            tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "jarvis-sys");
         }
     }
 
@@ -192,8 +212,11 @@ public class SystemService extends Service {
                 @Override public void onEndOfSpeech() { }
                 @Override public void onError(int error) {
                     listening = false;
+                    // Battery bachao: baar-baar galti ho to dheere retry.
+                    errorStreak = Math.min(errorStreak + 1, 6);
+                    long delay = 700L + errorStreak * 700L;
                     if (running) handler.postDelayed(
-                            SystemService.this::startWakeListening, 700);
+                            SystemService.this::startWakeListening, delay);
                 }
                 @Override public void onResults(Bundle results) {
                     listening = false;
@@ -201,6 +224,7 @@ public class SystemService extends Service {
                             SpeechRecognizer.RESULTS_RECOGNITION);
                     String heard = (list != null && !list.isEmpty())
                             ? list.get(0) : "";
+                    errorStreak = 0;
                     handleHeard(heard);
                     if (running) handler.postDelayed(
                             SystemService.this::startWakeListening, 500);
@@ -208,11 +232,16 @@ public class SystemService extends Service {
                 @Override public void onPartialResults(Bundle p) {
                     ArrayList<String> list = p.getStringArrayList(
                             SpeechRecognizer.RESULTS_RECOGNITION);
-                    if (list != null && !list.isEmpty()) {
+                    if (list != null && !list.isEmpty() && !partialWakeStopped) {
                         String heard = list.get(0);
-                        if (V6Engine.isWakePhrase(heard)
-                                && V6Engine.commandAfterWake(heard).isEmpty()) {
-                            // Sirf wake mila, command ka intezaar final result me.
+                        // Wake + command partial me saaf dikhe to final ka
+                        // intezaar kiye bina ruk kar turant jawab do (fast).
+                        if (V89Engine.isWake(heard)
+                                && !V89Engine.commandAfterWake(heard).isEmpty()
+                                && heard.trim().split("\\s+").length >= 4) {
+                            partialWakeStopped = true;
+                            try { recognizer.stopListening(); }
+                            catch (Exception ignored) { }
                         }
                     }
                 }
@@ -228,8 +257,9 @@ public class SystemService extends Service {
             intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1);
             intent.putExtra(
                     RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS,
-                    1200);
+                    900);
             listening = true;
+            partialWakeStopped = false;
             recognizer.startListening(intent);
         } catch (Exception e) {
             listening = false;
@@ -250,22 +280,52 @@ public class SystemService extends Service {
             openMain(heard);
             return;
         }
-        if (!V6Engine.isWakePhrase(heard)) return;
+        String who = V89Engine.wakeCharacter(heard);
+        if (who == null) return;
         long now = System.currentTimeMillis();
         if (now - lastWakeAt < 2500) return;
         lastWakeAt = now;
-        String command = V6Engine.commandAfterWake(heard);
-        speak(command.isEmpty() ? "Boliye, Sir." : "Ji Sir.");
-        openMain(command.isEmpty() ? "__wake__" : command);
+        String command = V89Engine.commandAfterWake(heard);
+        // Character yaad rakho taaki app khulte hi wahi saamne aaye.
+        getSharedPreferences("jarvis_prefs", MODE_PRIVATE).edit()
+                .putString("character", "zeno".equals(who) ? "female" : "male")
+                .apply();
+        speakAs(command.isEmpty()
+                ? ("zeno".equals(who) ? "Boliye Mexo, main sun rahi hu."
+                        : "Boliye, Sir.")
+                : ("zeno".equals(who) ? "Ji Mexo." : "Ji Sir."), who);
+        openMain(command.isEmpty() ? "__wake__:" + who : command, who);
     }
 
     private void openMain(String command) {
+        openMain(command, null);
+    }
+
+    private void openMain(String command, String who) {
         Intent open = new Intent(this, MainActivity.class);
         open.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK
                 | Intent.FLAG_ACTIVITY_CLEAR_TOP
                 | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         open.putExtra("v6_voice_command", command);
+        if (who != null) open.putExtra("v6_wake_character", who);
         try { startActivity(open); } catch (Exception ignored) { }
+    }
+
+    @Override
+    public void onTaskRemoved(Intent rootIntent) {
+        // Recents se hataya jaye to SYSTEM ON dobara uthne ki koshish kare.
+        // Force-stop par Android ye bhi nahi chalne deta — ye limit hai.
+        boolean on = getSharedPreferences("jarvis_prefs", MODE_PRIVATE)
+                .getBoolean("system_on", false);
+        if (on) {
+            try {
+                Intent restart = new Intent(this, SystemService.class);
+                restart.setAction(ACTION_START);
+                if (Build.VERSION.SDK_INT >= 26) startForegroundService(restart);
+                else startService(restart);
+            } catch (Exception ignored) { }
+        }
+        super.onTaskRemoved(rootIntent);
     }
 
     // ---------------- Call announce ----------------
