@@ -29,6 +29,17 @@ Mexo ki nayi spec:
   Unrestricted + Auto-start ON chahiye; force-stop ke baad nahi
   chalega; phone poora band (power off) ho to koi app nahi chal
   sakta. Battery thodi zyada lagegi.
+- **Live screen kaam**: "browser me cricket score search karo" —
+  browser khulega, search aankhon ke saamne dikhega. Phir usi
+  browser me "pehla wala kholo", "neeche scroll karo", "upar jao",
+  "back karo", "naya tab kholo", "ye text copy karo",
+  "score wala link dabao", "screenshot lo" — accessibility se
+  screen par asal me hoga. Dusra app saamne ho tab bhi sunta
+  rahega: kone me **floating mic** button (touch = mute/unmute,
+  lamba dabao = app kholo) + SYSTEM ON background sunna.
+  Limit: Accessibility + overlay permission ek baar; banking/OTP
+  screen par ruk ke bolega. PC par bhi browser saamne khulta hai,
+  scroll/back/tab pyautogui se (na ho to saaf bolega).
 - Zeno 2D pehle jaisi, Jarvis 3D — barkarar. Preview:
   V89-Clean-Chat-Preview.png (demo label).
 

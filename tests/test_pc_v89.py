@@ -7,7 +7,7 @@ ROOT = Path(__file__).resolve().parent.parent
 PC = ROOT / "pc-full" / "Mexo-JARVIS-PC-Full"
 sys.path.insert(0, str(PC))
 
-from core import v89  # noqa: E402
+from core import live_screen, v89  # noqa: E402
 
 passed = failed = 0
 
@@ -58,6 +58,14 @@ ui = (PC / "ui.py").read_text(encoding="utf-8")
 ok("from core import v89" in main, "main v89 wiring")
 ok("KAMI NOTE (improvements.txt)" in ui, "ui kami button")
 ok((PC / "data" / "improvements.txt").exists(), "data improvements.txt hai")
+
+ok(live_screen.parse("browser me cricket score search karo")
+   == ("browser_search", "cricket score"), "pc live browser search")
+ok(live_screen.parse("pehla wala kholo")[0] == "open_first", "pc pehla")
+ok(live_screen.parse("neeche scroll karo")[0] == "scroll_down", "pc scroll")
+ok(live_screen.parse("back karo")[0] == "back", "pc back")
+ok(live_screen.parse("naya tab kholo")[0] == "new_tab", "pc tab")
+ok(live_screen.parse("battery batao")[0] == "none", "pc aam command")
 
 print(f"test_pc_v89: {passed} pass, {failed} fail")
 sys.exit(1 if failed else 0)

@@ -1469,6 +1469,30 @@ public class MainActivity extends Activity {
         Button kamiBtn = smallButton("📝 Kami Note dekho (improvements.txt)");
         kamiBtn.setOnClickListener(v -> showKamiNote());
         box.addView(kamiBtn);
+        Button floatBtn = smallButton(FloatingMicService.showing
+                ? "🎤 Floating mic band karo"
+                : "🎤 Floating mic ON karo (dusre app par bhi sunega)");
+        floatBtn.setOnClickListener(v -> {
+            if (FloatingMicService.showing) {
+                startService(new Intent(this, FloatingMicService.class)
+                        .setAction(FloatingMicService.ACTION_HIDE));
+                floatBtn.setText("🎤 Floating mic ON karo (dusre app par bhi sunega)");
+            } else if (Build.VERSION.SDK_INT >= 23
+                    && !Settings.canDrawOverlays(this)) {
+                Toast.makeText(this, "Overlay permission do, phir floating "
+                        + "mic aayega. " + LiveScreen.limitText(),
+                        Toast.LENGTH_LONG).show();
+                try {
+                    startActivity(new Intent(
+                            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                            Uri.parse("package:" + getPackageName())));
+                } catch (Exception ignored) { }
+            } else {
+                showFloatingMic();
+                floatBtn.setText("🎤 Floating mic band karo");
+            }
+        });
+        box.addView(floatBtn);
         TextView wakeNote = new TextView(this);
         wakeNote.setText("\nHey Zeno / Hey Jarvis (app band/screen off par)\n"
                 + V89Engine.wakeLimitText());
@@ -2876,6 +2900,10 @@ public class MainActivity extends Activity {
                     return;
                 }
             }
+
+            // v8.9 LIVE screen kaam: browser search saamne dikhe, phir
+            // usi browser me pehla kholo/scroll/back/tab — sunna jaari.
+            if (handleLiveCommand(cmd)) return;
 
             // v6.0 Ultron features (screen, send, system, schedule...)
             if (handleV6Command(cmd, s)) return;
@@ -6811,6 +6839,61 @@ public class MainActivity extends Activity {
             }
         }
         return null;
+    }
+
+    /** Live screen command: kaam aankhon ke saamne, sunna jaari. */
+    private boolean handleLiveCommand(String cmd) {
+        LiveScreen.Result live = LiveScreen.parse(cmd);
+        if (live.action == LiveScreen.Action.NONE) return false;
+        routeTag = "[OFFLINE]";
+        if (live.action == LiveScreen.Action.BROWSER_SEARCH) {
+            String q = live.arg.isEmpty() ? "cricket score" : live.arg;
+            openUrl("https://www.google.com/search?q=" + enc(q),
+                    "Browser me \"" + q + "\" search kar diya, Mexo. "
+                    + "Dekho screen par. Aage bolo — \"pehla wala kholo\", "
+                    + "\"neeche scroll karo\" — main sunta rahunga.");
+            startLiveListening();
+            return true;
+        }
+        if (live.action == LiveScreen.Action.SCREENSHOT
+                && !UltronAccessibilityService.isRunning()) {
+            return false; // purana screenshot rasta chalega
+        }
+        if (!UltronAccessibilityService.isRunning()) {
+            reply("Live screen kaam ke liye Accessibility ON karni hogi, "
+                    + "Mexo. " + LiveScreen.limitText());
+            try {
+                startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+            } catch (Exception ignored) { }
+            return true;
+        }
+        reply(UltronAccessibilityService.instance.liveAction(
+                live.action, live.arg));
+        startLiveListening();
+        return true;
+    }
+
+    /** Dusra app saamne ho tab bhi sunna jaari (floating mic + service). */
+    private void startLiveListening() {
+        micMuted = false;
+        conversationMode = true;
+        Intent i = new Intent(this, SystemService.class);
+        i.setAction(SystemService.ACTION_LIVE_LISTEN);
+        try {
+            if (Build.VERSION.SDK_INT >= 26) startForegroundService(i);
+            else startService(i);
+        } catch (Exception ignored) { }
+        showFloatingMic();
+    }
+
+    private void showFloatingMic() {
+        if (Build.VERSION.SDK_INT >= 23 && !Settings.canDrawOverlays(this)) {
+            return; // permission Settings se milegi, zabardasti nahi
+        }
+        try {
+            startService(new Intent(this, FloatingMicService.class)
+                    .setAction(FloatingMicService.ACTION_SHOW));
+        } catch (Exception ignored) { }
     }
 
     // ---------- 9. Improvement share ----------

@@ -1,4 +1,5 @@
 import com.mexo.jarvis.V89Engine;
+import com.mexo.jarvis.LiveScreen;
 import com.mexo.jarvis.V6Engine;
 import java.nio.file.*;
 
@@ -91,6 +92,43 @@ public class TestV15 {
         ok(Files.exists(Path.of(
                 "phone/src/com/mexo/jarvis/BootReceiver.java")),
                 "boot receiver");
+        // Live screen kaam
+        LiveScreen.Result r1 = LiveScreen.parse(
+                "browser me cricket score search karo");
+        ok(r1.action == LiveScreen.Action.BROWSER_SEARCH
+                && r1.arg.equals("cricket score"), "live browser search");
+        ok(LiveScreen.parse("pehla wala kholo").action
+                == LiveScreen.Action.OPEN_FIRST, "live pehla kholo");
+        ok(LiveScreen.parse("neeche scroll karo").action
+                == LiveScreen.Action.SCROLL_DOWN, "live scroll down");
+        ok(LiveScreen.parse("upar scroll karo").action
+                == LiveScreen.Action.SCROLL_UP, "live scroll up");
+        ok(LiveScreen.parse("back karo").action
+                == LiveScreen.Action.BACK, "live back");
+        ok(LiveScreen.parse("naya tab kholo").action
+                == LiveScreen.Action.NEW_TAB, "live naya tab");
+        ok(LiveScreen.parse("ye text copy karo").action
+                == LiveScreen.Action.COPY_TEXT, "live copy");
+        LiveScreen.Result r2 = LiveScreen.parse("score wala link dabao");
+        ok(r2.action == LiveScreen.Action.TAP_TEXT
+                && r2.arg.equals("score"), "live link dabao");
+        ok(LiveScreen.parse("battery batao").action
+                == LiveScreen.Action.NONE, "aam command live nahi");
+        ok(LiveScreen.isSensitiveScreen("com.bank.app", ""),
+                "banking screen sensitive");
+        ok(LiveScreen.isSensitiveScreen("com.android.chrome",
+                "enter upi pin"), "upi pin sensitive");
+        ok(!LiveScreen.isSensitiveScreen("com.android.chrome",
+                "cricket score"), "browser sensitive nahi");
+        String svc2 = Files.readString(Path.of(
+                "phone/src/com/mexo/jarvis/SystemService.java"));
+        ok(svc2.contains("liveMode") && svc2.contains("handleLiveHeard"),
+                "dusre app par sunna jaari");
+        ok(Files.exists(Path.of(
+                "phone/src/com/mexo/jarvis/FloatingMicService.java")),
+                "floating mic service");
+        ok(main.contains("handleLiveCommand")
+                && main.contains("Floating mic"), "main live + floating");
         System.out.println("TestV15: " + pass + " pass, " + fail + " fail");
         if (fail > 0) System.exit(1);
     }

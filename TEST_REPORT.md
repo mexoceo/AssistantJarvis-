@@ -22,8 +22,14 @@ Mexo ki shart: pehle proper test, phir APK. Ye report wahi hai.
   BootReceiver restart par, error backoff battery ke liye.
   Limit app/README me saaf: Vivo Unrestricted + Auto-start,
   force-stop/power-off par nahi chalega.
-- Naye test: Java TestV15 38 + PC test_pc_v89 21.
-  Kul 685 pass, 0 fail (Java 359 + PC 326).
+- Live screen: LiveScreen parse (browser search/pehla/scroll/
+  back/tab/copy/link), accessibility liveAction (scroll gesture,
+  pehla result, tap label, copy clipboard, screenshot), banking
+  screen par rukna, floating mic overlay (touch mute/unmute),
+  SystemService liveMode dusre app par sunna jaari. PC
+  core/live_screen.py browser+scroll/back/tab (pyautogui limit saaf).
+- Naye test: Java TestV15 53 + PC test_pc_v89 27.
+  Kul 706 pass, 0 fail (Java 374 + PC 332).
 - Preview V89-Clean-Chat-Preview.png dekh ke verify: Zeno poora
   chehra, MIC OFF/MUTE saaf, chat, demo label.
 - Build v8.9 versionCode 22, wahi keystore, apksigner v2/v3 PASS.

@@ -6,6 +6,7 @@ import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Intent;
+import android.net.Uri;
 import android.content.pm.ServiceInfo;
 import android.database.Cursor;
 import android.net.Uri;
@@ -41,6 +42,8 @@ public class SystemService extends Service {
 
     public static final String ACTION_START = "com.mexo.jarvis.SYSTEM_ON";
     public static final String ACTION_STOP = "com.mexo.jarvis.SYSTEM_OFF";
+    public static final String ACTION_LIVE_LISTEN = "com.mexo.jarvis.LIVE_LISTEN";
+    public static final String ACTION_LIVE_MUTE = "com.mexo.jarvis.LIVE_MUTE";
     private static final String CHANNEL = "ultron_system";
     private static final int NOTIF_ID = 6001;
 
@@ -59,6 +62,8 @@ public class SystemService extends Service {
     private boolean listening = false;
     private long lastWakeAt = 0;
     private int errorStreak = 0;
+    /** Live mode: dusra app saamne ho tab bhi bina wake command suno. */
+    public static volatile boolean liveMode = false;
     private boolean partialWakeStopped = false;
 
     @Override
@@ -68,9 +73,23 @@ public class SystemService extends Service {
     public int onStartCommand(Intent intent, int flags, int startId) {
         String action = intent == null ? ACTION_START : intent.getAction();
         if (ACTION_STOP.equals(action)) {
+            liveMode = false;
             stopSystem();
             return START_NOT_STICKY;
         }
+        if (ACTION_LIVE_MUTE.equals(action)) {
+            // Floating mic mute: live sunna band, wake wala SYSTEM ON
+            // pehle jaisa rahe to wapas wake mode.
+            liveMode = false;
+            FloatingMicService.listeningNow = false;
+            if (!getSharedPreferences("jarvis_prefs", MODE_PRIVATE)
+                    .getBoolean("system_on", false)) {
+                stopSystem();
+                return START_NOT_STICKY;
+            }
+            return START_STICKY;
+        }
+        if (ACTION_LIVE_LISTEN.equals(action)) liveMode = true;
         running = true;
         getSharedPreferences("jarvis_prefs", MODE_PRIVATE)
                 .edit().putBoolean("system_on", true).apply();
@@ -269,6 +288,7 @@ public class SystemService extends Service {
 
     private void handleHeard(String heard) {
         if (heard == null || heard.trim().isEmpty()) return;
+        if (liveMode && handleLiveHeard(heard)) return;
         if (V6Engine.isSystemOff(heard)) {
             speak("System band kar raha hoon, Sir.");
             handler.postDelayed(this::stopSystem, 1200);
@@ -295,6 +315,57 @@ public class SystemService extends Service {
                         : "Boliye, Sir.")
                 : ("zeno".equals(who) ? "Ji Mexo." : "Ji Sir."), who);
         openMain(command.isEmpty() ? "__wake__:" + who : command, who);
+    }
+
+    /**
+     * Live mode command: browser/app saamne rahe, kaam wahi ho,
+     * app badle bina sunna jaari rahe. True = yahi sambhal liya.
+     */
+    private boolean handleLiveHeard(String heard) {
+        String low = heard.toLowerCase(java.util.Locale.ROOT);
+        if (low.contains("mic band") || low.contains("mute karo")
+                || low.trim().equals("mute")) {
+            liveMode = false;
+            FloatingMicService.listeningNow = false;
+            speak("Mic mute kar diya, Mexo.");
+            return true;
+        }
+        String note = V89Engine.kamiNote(heard);
+        if (note != null) {
+            boolean ok = new V6Store(this).addImprovement(note);
+            speak(ok ? "Kami note kar li, Mexo. improvements.txt me likh di."
+                    : "Kami note save nahi hui, Mexo.");
+            return true;
+        }
+        LiveScreen.Result live = LiveScreen.parse(heard);
+        if (live.action == LiveScreen.Action.BROWSER_SEARCH) {
+            String q = live.arg.isEmpty() ? "cricket score" : live.arg;
+            Intent browser = new Intent(Intent.ACTION_VIEW, Uri.parse(
+                    "https://www.google.com/search?q=" + Uri.encode(q)));
+            browser.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            try {
+                startActivity(browser);
+                speak("Browser me " + q + " search kar diya, Mexo. "
+                        + "Dekho screen par. Aage bolo, main sun raha hu.");
+            } catch (Exception e) {
+                speak("Browser nahi khula, Mexo.");
+            }
+            return true;
+        }
+        if (live.action != LiveScreen.Action.NONE) {
+            UltronAccessibilityService acc = UltronAccessibilityService.instance;
+            if (acc == null) {
+                speak("Live screen kaam ke liye Accessibility ON karni "
+                        + "hogi, Mexo. Settings me jaakar ON karo.");
+                return true;
+            }
+            speak(acc.liveAction(live.action, live.arg));
+            return true;
+        }
+        if (V89Engine.isWake(heard)) return false; // wake wala rasta
+        // Baaki command app me jayega, phir bhi sunna jaari rahega.
+        openMain(heard);
+        return true;
     }
 
     private void openMain(String command) {

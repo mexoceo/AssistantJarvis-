@@ -1,9 +1,14 @@
 package com.mexo.jarvis;
 
 import android.accessibilityservice.AccessibilityService;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.ContentValues;
+import android.content.Context;
 import android.content.Intent;
+import android.accessibilityservice.GestureDescription;
 import android.graphics.Bitmap;
+import android.graphics.Path;
 import android.graphics.Rect;
 import android.net.Uri;
 import android.os.Build;
@@ -138,6 +143,191 @@ public class UltronAccessibilityService extends AccessibilityService {
                 || !pendingPackage.equals(pkg.toString())) return;
         handler.removeCallbacksAndMessages(null);
         handler.postDelayed(this::tryTask, 450);
+    }
+
+    // ---------- v8.9 LIVE screen kaam (aankhon ke saamne) ----------
+    /**
+     * Screen par asal me kaam karo: pehla result, scroll, back, tab,
+     * copy, link dabao, screenshot. Jawab wali line wapas deta hai.
+     * Banking/OTP screen par ruk jata hai.
+     */
+    public String liveAction(LiveScreen.Action action, String arg) {
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        if (root == null) {
+            return "Screen nahi dikh rahi, Mexo. App khol ke phir bolo.";
+        }
+        try {
+            String pkg = root.getPackageName() == null ? ""
+                    : root.getPackageName().toString();
+            if (LiveScreen.isSensitiveScreen(pkg, screenText(root))) {
+                return "Ye banking/OTP wali screen lagti hai, Mexo. "
+                        + "Yahan main ruk raha hu, khud kuch nahi karunga.";
+            }
+            switch (action) {
+                case BACK:
+                    return performGlobalAction(GLOBAL_ACTION_BACK)
+                            ? "Back kar diya, Mexo." : "Back nahi hua, Mexo.";
+                case SCROLL_DOWN:
+                    return scrollScreen(root, true)
+                            ? "Neeche scroll kar diya, Mexo."
+                            : "Scroll nahi hua, Mexo.";
+                case SCROLL_UP:
+                    return scrollScreen(root, false)
+                            ? "Upar scroll kar diya, Mexo."
+                            : "Scroll nahi hua, Mexo.";
+                case OPEN_FIRST:
+                    return openFirstResult(root)
+                            ? "Pehla wala khol diya, Mexo. Dekho screen par."
+                            : "Pehla result nahi mila, Mexo. Thoda scroll karke bolo.";
+                case NEW_TAB:
+                    return tapByLabel(root, new String[]{"new tab", "naya tab"})
+                            ? "Naya tab khol diya, Mexo."
+                            : "Naya tab wala button nahi mila, Mexo. "
+                            + "Browser ke tab wale nishan par tap karo.";
+                case TAP_TEXT:
+                    return tapByLabel(root, new String[]{arg})
+                            ? "\"" + arg + "\" dabaa diya, Mexo."
+                            : "\"" + arg + "\" screen par nahi mila, Mexo.";
+                case COPY_TEXT:
+                    return copyScreenText(root);
+                case SCREENSHOT:
+                    pendingFolder = "JARVIS";
+                    screenshotFallback();
+                    return "Screenshot le raha hu, Mexo. Pictures/JARVIS me milega.";
+                default:
+                    return "Ye live kaam samajh nahi aaya, Mexo.";
+            }
+        } catch (Exception e) {
+            return "Live kaam nahi hua, Mexo: " + e.getMessage();
+        } finally {
+            root.recycle();
+        }
+    }
+
+    private boolean scrollScreen(AccessibilityNodeInfo root, boolean down) {
+        // Pehle scrollable node, warna ungli jaisa swipe gesture.
+        java.util.ArrayDeque<AccessibilityNodeInfo> q =
+                new java.util.ArrayDeque<>();
+        q.add(root);
+        while (!q.isEmpty()) {
+            AccessibilityNodeInfo n = q.poll();
+            if (n == null) continue;
+            if (n.isScrollable() && n.isVisibleToUser()) {
+                boolean ok = n.performAction(down
+                        ? AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
+                        : AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD);
+                if (ok) return true;
+            }
+            for (int i = 0; i < n.getChildCount(); i++) {
+                AccessibilityNodeInfo c = n.getChild(i);
+                if (c != null) q.add(c);
+            }
+        }
+        Rect r = new Rect();
+        root.getBoundsInScreen(r);
+        int cx = r.centerX();
+        int y1 = down ? (int) (r.height() * 0.75) : (int) (r.height() * 0.30);
+        int y2 = down ? (int) (r.height() * 0.30) : (int) (r.height() * 0.75);
+        Path path = new Path();
+        path.moveTo(cx, y1);
+        path.lineTo(cx, y2);
+        GestureDescription gesture = new GestureDescription.Builder()
+                .addStroke(new GestureDescription.StrokeDescription(
+                        path, 0, 350))
+                .build();
+        return dispatchGesture(gesture, null, null);
+    }
+
+    private boolean openFirstResult(AccessibilityNodeInfo root) {
+        // Search box ke neeche sabse upar wala lamba clickable text = pehla result.
+        AccessibilityNodeInfo best = null;
+        int bestTop = Integer.MAX_VALUE;
+        java.util.ArrayDeque<AccessibilityNodeInfo> q =
+                new java.util.ArrayDeque<>();
+        q.add(root);
+        while (!q.isEmpty()) {
+            AccessibilityNodeInfo n = q.poll();
+            if (n == null) continue;
+            CharSequence text = n.getText();
+            if (text != null && text.length() >= 18 && n.isVisibleToUser()) {
+                Rect r = new Rect();
+                n.getBoundsInScreen(r);
+                if (r.top > 260 && r.top < bestTop) {
+                    AccessibilityNodeInfo clickable = clickableOf(n);
+                    if (clickable != null) {
+                        best = clickable;
+                        bestTop = r.top;
+                    }
+                }
+            }
+            for (int i = 0; i < n.getChildCount(); i++) {
+                AccessibilityNodeInfo c = n.getChild(i);
+                if (c != null) q.add(c);
+            }
+        }
+        return best != null
+                && best.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+    }
+
+    private boolean tapByLabel(AccessibilityNodeInfo root, String[] labels) {
+        java.util.ArrayDeque<AccessibilityNodeInfo> q =
+                new java.util.ArrayDeque<>();
+        q.add(root);
+        while (!q.isEmpty()) {
+            AccessibilityNodeInfo n = q.poll();
+            if (n == null) continue;
+            if (n.isVisibleToUser()) {
+                String all = ((n.getText() == null ? "" : n.getText())
+                        + " " + (n.getContentDescription() == null ? ""
+                        : n.getContentDescription()))
+                        .toLowerCase(Locale.ROOT);
+                for (String label : labels) {
+                    if (label != null && !label.isEmpty()
+                            && all.contains(label.toLowerCase(Locale.ROOT))) {
+                        AccessibilityNodeInfo clickable = clickableOf(n);
+                        if (clickable != null && clickable.performAction(
+                                AccessibilityNodeInfo.ACTION_CLICK)) {
+                            return true;
+                        }
+                    }
+                }
+            }
+            for (int i = 0; i < n.getChildCount(); i++) {
+                AccessibilityNodeInfo c = n.getChild(i);
+                if (c != null) q.add(c);
+            }
+        }
+        return false;
+    }
+
+    private String copyScreenText(AccessibilityNodeInfo root) {
+        String best = "";
+        java.util.ArrayDeque<AccessibilityNodeInfo> q =
+                new java.util.ArrayDeque<>();
+        q.add(root);
+        while (!q.isEmpty()) {
+            AccessibilityNodeInfo n = q.poll();
+            if (n == null) continue;
+            CharSequence text = n.getText();
+            if (text != null && text.length() > best.length()
+                    && n.isVisibleToUser()) {
+                best = text.toString();
+            }
+            for (int i = 0; i < n.getChildCount(); i++) {
+                AccessibilityNodeInfo c = n.getChild(i);
+                if (c != null) q.add(c);
+            }
+        }
+        if (best.isEmpty()) return "Copy karne ko text nahi mila, Mexo.";
+        try {
+            ClipboardManager cm = (ClipboardManager)
+                    getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm != null) {
+                cm.setPrimaryClip(ClipData.newPlainText("jarvis", best));
+            }
+        } catch (Exception ignored) { }
+        String shown = best.length() > 80 ? best.substring(0, 80) + "..." : best;
+        return "Copy kar diya, Mexo: \"" + shown + "\"";
     }
 
     private void clearPending() {
