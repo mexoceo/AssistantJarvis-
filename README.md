@@ -3,6 +3,15 @@
 Mexo ka personal JARVIS assistant — **phone ke liye bhi, PC ke liye bhi.**
 Hinglish samajhta hai, gehri **male** awaaz me bolta hai, sab kuch free hai.
 
+## v8.12 — API Budget (free limit bachana)
+
+- Sunna pehle phone ke recognizer se, API zero. "API se sunna"
+  Settings me default OFF hai (limit khayega) — ON ho to bhi sirf
+  recognizer fail hone par chalega.
+- Ek sawaal = ek request. App khulne par khud koi request nahi.
+- Limit khatm ho to saaf bolega aur offline kaam chalega; Settings
+  me aaj ka API kharch dikhta hai.
+
 ## v8.11 — Asal Kaan (mic record + Gemini sunna)
 
 Voice sunna asal me theek: ab phone ke SpeechRecognizer par

@@ -86,9 +86,9 @@ public class TestV15 {
         ok(svc.contains("Hey Zeno") && svc.contains("speakAs"),
                 "service hey zeno + character awaaz");
         ok(store.contains("improvements.txt"), "kami txt file");
-        ok(build.contains("--version-code 24 --version-name 8.11"),
-                "build 24 / 8.11");
-        ok(main.contains("v8.11"), "version v8.11");
+        ok(build.contains("--version-code 25 --version-name 8.12"),
+                "build 25 / 8.12");
+        ok(main.contains("v8.12"), "version v8.12");
         ok(Files.exists(Path.of(
                 "phone/src/com/mexo/jarvis/BootReceiver.java")),
                 "boot receiver");

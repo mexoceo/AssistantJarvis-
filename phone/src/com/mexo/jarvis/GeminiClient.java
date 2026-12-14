@@ -69,23 +69,76 @@ public class GeminiClient {
                 .edit().putBoolean(PREF_FAST, fast).apply();
     }
 
-    /** App khulte hi Gemini host se connection garam karo, taaki pehle
-     *  sawaal par DNS+TLS ka time na lage. Chhoti si models-list call hai,
-     *  jawab ignore hota hai, connection pool me reuse hota hai. */
+    /** v8.12: warm-up request BAND. Pehle app khulte hi aur key save
+     *  hote hi models-list request khud chali jaati thi — Mexo ne kuch
+     *  manga bhi nahi aur request gin li jaati thi. Ab khud-ba-khud
+     *  koi request nahi jayegi, sirf Mexo ke sawaal par. */
     public static void warmUp(final String apiKey) {
-        if (apiKey == null || apiKey.isEmpty()) return;
-        new Thread(() -> {
-            try {
-                URL url = new URL(BASE + "/models?pageSize=1");
-                HttpURLConnection conn = open(url);
-                conn.setRequestMethod("GET");
-                conn.setConnectTimeout(10000);
-                conn.setReadTimeout(10000);
-                conn.setRequestProperty("x-goog-api-key", apiKey);
-                int code = conn.getResponseCode();
-                readBody(conn, code); // pura padho -> connection reuse hoga
-            } catch (Exception ignored) { }
-        }).start();
+        // Jaan-bujh kar khaali: API kharch sirf asal kaam par.
+    }
+
+    // ---------- v8.12 API budget: counter + quota band ----------
+
+    private static final String PREF_API_COUNTS = "api_counts";
+    private static final String PREF_QUOTA_UNTIL = "api_quota_until";
+    private static final String PREF_NO_THINKING = "api_no_thinking";
+
+    private static String today() {
+        return new SimpleDateFormat("yyyy-MM-dd", Locale.ROOT)
+                .format(new Date());
+    }
+
+    /** Har asal HTTP request yahan gini jati hai. */
+    static void countRequest(Context ctx, String category) {
+        if (ctx == null) return;
+        try {
+            SharedPreferences prefs =
+                    ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+            String stored = prefs.getString(PREF_API_COUNTS, "");
+            prefs.edit().putString(PREF_API_COUNTS,
+                    ApiBudget.bump(stored, today(), category)).apply();
+        } catch (Exception ignored) { }
+    }
+
+    /** Settings ke liye aaj ka kharch. */
+    public static String apiSummary(Context ctx) {
+        String stored = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .getString(PREF_API_COUNTS, "");
+        return ApiBudget.summary(stored, today());
+    }
+
+    /** Limit khatm ke baad kuch der API bilkul band hai ya nahi. */
+    public static boolean quotaBlocked(Context ctx) {
+        long until = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .getLong(PREF_QUOTA_UNTIL, 0L);
+        return ApiBudget.quotaActive(until, System.currentTimeMillis());
+    }
+
+    static void markQuota(Context ctx) {
+        if (ctx == null) return;
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .putLong(PREF_QUOTA_UNTIL,
+                        ApiBudget.quotaUntil(System.currentTimeMillis()))
+                .apply();
+    }
+
+    /** Mexo chahe to Settings se band hata sake (nayi key dalne par). */
+    public static void clearQuota(Context ctx) {
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .remove(PREF_QUOTA_UNTIL).apply();
+    }
+
+    /** thinkingBudget is model par nahi chalta to yaad rakho, taaki
+     *  har sawaal par pehle fail + retry = 2 request na lagein. */
+    private static boolean thinkingUnsupported(Context ctx) {
+        return ctx != null && ctx.getSharedPreferences(PREFS,
+                Context.MODE_PRIVATE).getBoolean(PREF_NO_THINKING, false);
+    }
+
+    private static void markThinkingUnsupported(Context ctx) {
+        if (ctx == null) return;
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .putBoolean(PREF_NO_THINKING, true).apply();
     }
 
     private static HttpURLConnection open(URL url) throws Exception {
@@ -114,8 +167,8 @@ public class GeminiClient {
                            final String question, final String memoryContext,
                            final Callback cb) {
         final boolean fast = isFastMode(ctx);
-        runWithSelfHeal(ctx, apiKey,
-                model -> callModel(apiKey, model, textParts(question), memoryContext, fast),
+        runWithSelfHeal(ctx, apiKey, ApiBudget.JAWAB,
+                model -> callModel(ctx, apiKey, model, textParts(question), memoryContext, fast),
                 cb);
     }
 
@@ -129,8 +182,8 @@ public class GeminiClient {
                                      final String question,
                                      final String memoryContext,
                                      final Callback cb) {
-        runWithSelfHeal(ctx, apiKey,
-                model -> callModelSearch(apiKey, model, question, memoryContext),
+        runWithSelfHeal(ctx, apiKey, ApiBudget.SEARCH,
+                model -> callModelSearch(ctx, apiKey, model, question, memoryContext),
                 cb);
     }
 
@@ -139,14 +192,14 @@ public class GeminiClient {
     public static void askVision(final Context ctx, final String apiKey,
                                  final String base64Image, final String mimeType,
                                  final String prompt, final Callback cb) {
-        runWithSelfHeal(ctx, apiKey, model -> {
+        runWithSelfHeal(ctx, apiKey, ApiBudget.PHOTO, model -> {
             JSONArray parts = new JSONArray();
             JSONObject inline = new JSONObject();
             inline.put("mime_type", mimeType);
             inline.put("data", base64Image);
             parts.put(new JSONObject().put("inline_data", inline));
             parts.put(new JSONObject().put("text", prompt));
-            return callModel(apiKey, model, parts, "", isFastMode(ctx));
+            return callModel(ctx, apiKey, model, parts, "", isFastMode(ctx));
         }, cb);
     }
 
@@ -161,14 +214,14 @@ public class GeminiClient {
                                        final Callback cb) {
         final String base64 = android.util.Base64.encodeToString(
                 wavBytes, android.util.Base64.NO_WRAP);
-        runWithSelfHeal(ctx, apiKey, model -> {
+        runWithSelfHeal(ctx, apiKey, ApiBudget.SUNNA, model -> {
             JSONArray parts = new JSONArray();
             JSONObject inline = new JSONObject();
             inline.put("mime_type", "audio/wav");
             inline.put("data", base64);
             parts.put(new JSONObject().put("inline_data", inline));
             parts.put(new JSONObject().put("text", VoiceEar.TRANSCRIBE_PROMPT));
-            String raw = callTranscribe(apiKey, model, parts);
+            String raw = callTranscribe(ctx, apiKey, model, parts);
             String clean = VoiceEar.cleanTranscript(raw);
             // Khaali transcript bhi sahi jawab hai — self-heal use
             // "khaali jawab" error na samjhe, isliye marker bhejo.
@@ -185,19 +238,24 @@ public class GeminiClient {
 
     /** Transcription ke liye alag body: persona/system prompt nahi,
      *  temperature 0 — model jawab na de, sirf suna hua likhe. */
-    private static String callTranscribe(String apiKey, String model,
+    private static String callTranscribe(Context ctx, String apiKey,
+                                         String model,
                                          JSONArray parts) throws Exception {
         try {
-            return callTranscribeOnce(apiKey, model, parts, true);
+            return callTranscribeOnce(ctx, apiKey, model, parts,
+                    !thinkingUnsupported(ctx));
         } catch (GeminiException e) {
-            if (e.code == 400) {
-                return callTranscribeOnce(apiKey, model, parts, false);
+            if (e.code == 400 && !thinkingUnsupported(ctx)) {
+                // Ek hi retry, aur yaad rakho taaki agli baar seedha chale.
+                markThinkingUnsupported(ctx);
+                return callTranscribeOnce(ctx, apiKey, model, parts, false);
             }
             throw e;
         }
     }
 
-    private static String callTranscribeOnce(String apiKey, String model,
+    private static String callTranscribeOnce(Context ctx, String apiKey,
+                                             String model,
                                              JSONArray parts,
                                              boolean withThinking)
             throws Exception {
@@ -209,6 +267,7 @@ public class GeminiClient {
         conn.setDoOutput(true);
         conn.setRequestProperty("Content-Type", "application/json");
         conn.setRequestProperty("x-goog-api-key", apiKey);
+        countRequest(ctx, ApiBudget.SUNNA);
 
         JSONObject body = new JSONObject();
         JSONObject content = new JSONObject();
@@ -240,6 +299,10 @@ public class GeminiClient {
     public static void askStreaming(final Context ctx, final String apiKey,
                                     final String question, final String memoryContext,
                                     final StreamCallback cb) {
+        if (quotaBlocked(ctx)) {
+            cb.onError(ApiBudget.QUOTA_MESSAGE);
+            return;
+        }
         new Thread(() -> {
             SharedPreferences prefs =
                     ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
@@ -258,7 +321,7 @@ public class GeminiClient {
                 if (tried.contains(model)) continue;
                 tried.add(model);
                 try {
-                    String answer = callModelStreaming(apiKey, model, question,
+                    String answer = callModelStreaming(ctx, apiKey, model, question,
                             memoryContext, fast, sentence -> {
                                 sentAny[0] = true;
                                 full.append(sentence).append(' ');
@@ -275,7 +338,11 @@ public class GeminiClient {
                     if (e.code == 404 && !sentAny[0] && order.size() == 1) {
                         // Model retired: discover live ones and retry streaming.
                         try {
-                            order.addAll(discoverFlashModels(apiKey, fast));
+                            // Sirf ek dusra model: ek sawaal par
+                            // requeston ki line nahi lagegi.
+                            List<String> found =
+                                    discoverFlashModels(ctx, apiKey, fast);
+                            if (!found.isEmpty()) order.add(found.get(0));
                             continue;
                         } catch (Exception ignored) {
                             break;
@@ -283,6 +350,7 @@ public class GeminiClient {
                     }
                     // Bad key / quota: a normal ask would fail the same way.
                     if (e.code == 400 || e.code == 403 || e.code == 429) {
+                        if (ApiBudget.isQuotaError(e.code)) markQuota(ctx);
                         fatalError = e.getMessage();
                     }
                     break;
@@ -300,18 +368,11 @@ public class GeminiClient {
                 cb.onDone(full.toString().trim());
                 return;
             }
-            // Streaming did not work: normal ask, then sentence-by-sentence.
-            ask(ctx, apiKey, question, memoryContext, new Callback() {
-                @Override public void onResult(String text) {
-                    for (String sentence : splitSentences(text)) {
-                        cb.onSentence(sentence);
-                    }
-                    cb.onDone(text);
-                }
-                @Override public void onError(String message) {
-                    cb.onError(message);
-                }
-            });
+            // v8.12: streaming fail ho to dusri request NAHI jayegi.
+            // Pehle yahi fallback har fail sawaal ko 2 request bana
+            // deta tha aur limit kha jaata tha.
+            cb.onError("Jawab nahi aaya, Sir. Dobara poochho, "
+                    + "offline kaam bina API chal raha hai.");
         }).start();
     }
 
@@ -345,7 +406,13 @@ public class GeminiClient {
      *  (model retired) discovers live flash models and retries, caching
      *  whichever model works. Shared by ask() and askVision(). */
     private static void runWithSelfHeal(final Context ctx, final String apiKey,
+                                        final String category,
                                         final ModelCall call, final Callback cb) {
+        if (quotaBlocked(ctx)) {
+            // Limit band hai: request bhejna hi nahi, offline chalega.
+            cb.onError(ApiBudget.QUOTA_MESSAGE);
+            return;
+        }
         new Thread(() -> {
             SharedPreferences prefs =
                     ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
@@ -359,7 +426,8 @@ public class GeminiClient {
                 cb.onResult(answer);
                 return;
             } catch (GeminiException e) {
-                if (e.code != 404) {
+                if (ApiBudget.isQuotaError(e.code)) markQuota(ctx);
+                if (!ApiBudget.mayRetryWithOtherModel(e.code)) {
                     cb.onError(e.getMessage());
                     return;
                 }
@@ -370,7 +438,7 @@ public class GeminiClient {
 
             List<String> candidates;
             try {
-                candidates = discoverFlashModels(apiKey, isFastMode(ctx));
+                candidates = discoverFlashModels(ctx, apiKey, isFastMode(ctx));
             } catch (GeminiException e) {
                 cb.onError(e.getMessage());
                 return;
@@ -378,6 +446,9 @@ public class GeminiClient {
                 cb.onError(friendlyNetworkError(e));
                 return;
             }
+            // Sirf EK dusra model try hoga (sabse sasta pehle).
+            // Pehle poori list ek-ek karke try hoti thi — har try
+            // ek request, limit aise hi udti thi.
             for (String model : candidates) {
                 if (tried.contains(model)) continue;
                 try {
@@ -386,10 +457,9 @@ public class GeminiClient {
                     cb.onResult(answer);
                     return;
                 } catch (GeminiException e) {
-                    if (e.code != 404) {
-                        cb.onError(e.getMessage());
-                        return;
-                    }
+                    if (ApiBudget.isQuotaError(e.code)) markQuota(ctx);
+                    cb.onError(e.getMessage());
+                    return;
                 } catch (Exception e) {
                     cb.onError(friendlyNetworkError(e));
                     return;
@@ -413,10 +483,11 @@ public class GeminiClient {
     /** GET the live models list and return flash models that support
      *  generateContent, best (newest version) first. */
     static List<String> discoverFlashModels(String apiKey) throws Exception {
-        return discoverFlashModels(apiKey, true);
+        return discoverFlashModels(null, apiKey, true);
     }
 
-    static List<String> discoverFlashModels(String apiKey, boolean fast) throws Exception {
+    static List<String> discoverFlashModels(Context ctx, String apiKey,
+                                            boolean fast) throws Exception {
         URL url = new URL(BASE + "/models?key="
                 + URLEncoder.encode(apiKey, "UTF-8") + "&pageSize=100");
         HttpURLConnection conn = open(url);
@@ -424,6 +495,7 @@ public class GeminiClient {
         conn.setConnectTimeout(10000);
         conn.setReadTimeout(20000);
         conn.setRequestProperty("x-goog-api-key", apiKey);
+        countRequest(ctx, ApiBudget.MODEL_LIST);
         int code = conn.getResponseCode();
         String body = readBody(conn, code);
         if (code < 200 || code >= 300) throw httpError(code);
@@ -462,12 +534,14 @@ public class GeminiClient {
             }
             if (canGenerate && !out.contains(name)) out.add(name);
         }
-        // Newest version first. Fast mode me lite pehle (sabse tez),
-        // warna plain flash pehle (quality pehle).
+        // v8.12: SASTA model pehle (lite = free limit zyada, kharch
+        // kam), phir naya version. Pehle naya+bada model pehle tha,
+        // usi ki chhoti limit sabse pehle khatm hoti thi.
         out.sort((a, b) -> {
-            int byVersion = compareVersion(versionOf(b), versionOf(a));
-            if (byVersion != 0) return byVersion;
-            return Integer.compare(variantRank(a, fast), variantRank(b, fast));
+            int byVariant = Integer.compare(variantRank(a, true),
+                    variantRank(b, true));
+            if (byVariant != 0) return byVariant;
+            return compareVersion(versionOf(b), versionOf(a));
         });
         return out;
     }
@@ -519,8 +593,7 @@ public class GeminiClient {
                     "API key galat hai ya band hai, Sir. Settings me sahi Gemini key dalo.");
         }
         if (code == 429) {
-            return new GeminiException(code,
-                    "Free limit khatam ho gayi hai, Sir. Thodi der baad try karo.");
+            return new GeminiException(code, ApiBudget.QUOTA_MESSAGE);
         }
         if (code == 404) {
             return new GeminiException(code, "Gemini model available nahi hai, Sir.");
@@ -666,65 +739,59 @@ public class GeminiClient {
      * (google_search, phir googleSearch); dono fail hon to normal jawab,
      * taaki sawaal kabhi bina jawab ke na rahe.
      */
-    private static String callModelSearch(String apiKey, String model,
+    private static String callModelSearch(Context ctx, String apiKey,
+                                          String model,
                                           String question, String memoryContext)
             throws Exception {
-        String[] fields = {"google_search", "googleSearch"};
-        GeminiException last = null;
-        for (String field : fields) {
-            try {
-                URL url = new URL(BASE + "/models/" + model + ":generateContent");
-                HttpURLConnection conn = open(url);
-                conn.setRequestMethod("POST");
-                conn.setConnectTimeout(10000);
-                conn.setReadTimeout(60000);
-                conn.setDoOutput(true);
-                conn.setRequestProperty("Content-Type", "application/json");
-                conn.setRequestProperty("x-goog-api-key", apiKey);
-                try (OutputStream os = conn.getOutputStream()) {
-                    os.write(buildBody(textParts(question), memoryContext,
-                            false, false, field).toString()
-                            .getBytes(StandardCharsets.UTF_8));
-                }
-                int code = conn.getResponseCode();
-                String response = readBody(conn, code);
-                if (code < 200 || code >= 300) throw httpError(code);
-                JSONObject root = new JSONObject(response);
-                String text = extractText(root);
-                if (text == null || text.trim().isEmpty()) {
-                    throw new GeminiException(0,
-                            "Search se jawab nahi aaya, Sir. Dobara try karo.");
-                }
-                return text.trim() + extractSources(root);
-            } catch (GeminiException e) {
-                if (e.code == 404) throw e; // model retired: self-heal chalega
-                last = e;
-                if (e.code != 400) break;
-            }
+        // v8.12: EK search sawaal = EK request. Pehle dono field naam
+        // try hote the aur fail par normal jawab ki teesri request bhi
+        // jaati thi — ek sawaal, teen kharch.
+        URL url = new URL(BASE + "/models/" + model + ":generateContent");
+        HttpURLConnection conn = open(url);
+        conn.setRequestMethod("POST");
+        conn.setConnectTimeout(10000);
+        conn.setReadTimeout(60000);
+        conn.setDoOutput(true);
+        conn.setRequestProperty("Content-Type", "application/json");
+        conn.setRequestProperty("x-goog-api-key", apiKey);
+        countRequest(ctx, ApiBudget.SEARCH);
+        try (OutputStream os = conn.getOutputStream()) {
+            os.write(buildBody(textParts(question), memoryContext,
+                    false, false, "google_search").toString()
+                    .getBytes(StandardCharsets.UTF_8));
         }
-        // Search tool is key/model par nahi chala: normal jawab de do.
-        try {
-            return callModel(apiKey, model, textParts(question), memoryContext, false);
-        } catch (Exception e) {
-            if (last != null) throw last;
-            throw e;
+        int code = conn.getResponseCode();
+        String response = readBody(conn, code);
+        if (code < 200 || code >= 300) throw httpError(code);
+        JSONObject root = new JSONObject(response);
+        String text = extractText(root);
+        if (text == null || text.trim().isEmpty()) {
+            throw new GeminiException(0,
+                    "Search se jawab nahi aaya, Sir. Dobara try karo.");
         }
+        return text.trim() + extractSources(root);
     }
 
-    private static String callModel(String apiKey, String model, JSONArray parts,
+    private static String callModel(Context ctx, String apiKey, String model,
+                                    JSONArray parts,
                                     String memoryContext, boolean fast) throws Exception {
         try {
-            return callModelOnce(apiKey, model, parts, memoryContext, fast, true);
+            return callModelOnce(ctx, apiKey, model, parts, memoryContext, fast,
+                    !thinkingUnsupported(ctx));
         } catch (GeminiException e) {
-            // Kuch model thinkingBudget 0 nahi mante (400): bina uske retry.
-            if (e.code == 400 && fast) {
-                return callModelOnce(apiKey, model, parts, memoryContext, fast, false);
+            // Kuch model thinkingBudget 0 nahi mante (400): ek retry,
+            // aur yaad rakho taaki har sawaal 2 request na bane.
+            if (e.code == 400 && fast && !thinkingUnsupported(ctx)) {
+                markThinkingUnsupported(ctx);
+                return callModelOnce(ctx, apiKey, model, parts, memoryContext,
+                        fast, false);
             }
             throw e;
         }
     }
 
-    private static String callModelOnce(String apiKey, String model, JSONArray parts,
+    private static String callModelOnce(Context ctx, String apiKey, String model,
+                                        JSONArray parts,
                                         String memoryContext, boolean fast,
                                         boolean withThinking) throws Exception {
         URL url = new URL(BASE + "/models/" + model + ":generateContent");
@@ -735,6 +802,7 @@ public class GeminiClient {
         conn.setDoOutput(true);
         conn.setRequestProperty("Content-Type", "application/json");
         conn.setRequestProperty("x-goog-api-key", apiKey);
+        countRequest(ctx, ApiBudget.JAWAB);
 
         try (OutputStream os = conn.getOutputStream()) {
             os.write(buildBody(parts, memoryContext, fast, withThinking).toString()
@@ -754,22 +822,26 @@ public class GeminiClient {
     /** SSE streaming call. Emits each completed sentence to the sink as it
      *  arrives and returns the full text. Throws GeminiException(404) before
      *  emitting anything if the model is retired. */
-    private static String callModelStreaming(String apiKey, String model, String question,
+    private static String callModelStreaming(Context ctx, String apiKey,
+                                             String model, String question,
                                              String memoryContext, boolean fast,
                                              SentenceSink sink)
             throws Exception {
         try {
-            return callStreamingOnce(apiKey, model, question, memoryContext, fast, true, sink);
+            return callStreamingOnce(ctx, apiKey, model, question, memoryContext,
+                    fast, !thinkingUnsupported(ctx), sink);
         } catch (GeminiException e) {
-            if (e.code == 400 && fast) {
-                return callStreamingOnce(apiKey, model, question, memoryContext,
-                        fast, false, sink);
+            if (e.code == 400 && fast && !thinkingUnsupported(ctx)) {
+                markThinkingUnsupported(ctx);
+                return callStreamingOnce(ctx, apiKey, model, question,
+                        memoryContext, fast, false, sink);
             }
             throw e;
         }
     }
 
-    private static String callStreamingOnce(String apiKey, String model, String question,
+    private static String callStreamingOnce(Context ctx, String apiKey,
+                                            String model, String question,
                                             String memoryContext, boolean fast,
                                             boolean withThinking, SentenceSink sink)
             throws Exception {
@@ -781,6 +853,7 @@ public class GeminiClient {
         conn.setDoOutput(true);
         conn.setRequestProperty("Content-Type", "application/json");
         conn.setRequestProperty("x-goog-api-key", apiKey);
+        countRequest(ctx, ApiBudget.JAWAB);
 
         try (OutputStream os = conn.getOutputStream()) {
             os.write(buildBody(textParts(question), memoryContext, fast, withThinking)

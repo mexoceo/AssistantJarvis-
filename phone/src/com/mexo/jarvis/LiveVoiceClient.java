@@ -146,16 +146,19 @@ public class LiveVoiceClient {
         Exception lastError = null;
         // Status message sirf ek baar, repeat nahi.
         listener.onStatus("LIVE connect ho raha hai...");
-        List<String> candidates;
-        try {
-            candidates = discoverLiveModels(apiKey);
-        } catch (Exception e) {
-            candidates = new ArrayList<>();
-            lastError = e;
-        }
-        if (cachedModel != null && candidates.contains(cachedModel)) {
-            candidates.remove(cachedModel);
-            candidates.add(0, cachedModel);
+        // v8.12: cached model ho to seedha wahi — har session par
+        // models-list request nahi jayegi. Discovery sirf pehli baar
+        // ya cached model fail ho tab (neeche ek hi retry).
+        List<String> candidates = new ArrayList<>();
+        if (cachedModel != null && !cachedModel.isEmpty()) {
+            candidates.add(cachedModel);
+        } else {
+            try {
+                candidates = discoverLiveModels(apiKey);
+            } catch (Exception e) {
+                candidates = new ArrayList<>();
+                lastError = e;
+            }
         }
         if (candidates.isEmpty()) {
             running = false;
@@ -163,7 +166,7 @@ public class LiveVoiceClient {
             listener.onClosed();
             return;
         }
-        int tries = Math.min(2, candidates.size());
+        int tries = Math.min(1, candidates.size()); // ek session, ek koshish
         for (int i = 0; i < tries; i++) {
             if (!running) return;
             String model = candidates.get(i);

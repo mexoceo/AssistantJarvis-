@@ -1,6 +1,47 @@
-# JARVIS v8.11 — Test Report
+# JARVIS v8.12 — Test Report
 
 Mexo ki shart: pehle proper test, phir APK. Ye report wahi hai.
+
+## v8.12 API Budget — free limit bachana
+
+Mexo bola: "free limit khatam ho gayi, mene request bhi nahi kiya.
+Jo bina API ke ho sakta hai usme API na rahe."
+
+### Limit kyun khatm hui (audit)
+- Har boli hui baat par 2 request: pehle audio transcription,
+  phir jawab. Offline kaam (time/battery) par bhi sunne ki 1 lagti thi.
+- App khulte hi + key save hote hi warm-up models-list request khud
+  chali jaati thi — bina kuch mange.
+- Search sawaal par 2-3 request (dono field try + normal fallback),
+  streaming fail par dusri request, model 404 par poori list try,
+  thinkingBudget 400 par har sawaal 2 request, live voice har session
+  par models-list discovery.
+- PC: ladder ke saare model ek-ek try, 429 par bhi agla model,
+  live reconnect loop har minute dobara connect.
+
+### Ab kya band/kam kiya
+- Sunna pehle phone ke recognizer se (API zero). API se sunna
+  default OFF, setting me saaf likha "limit khayega"; ON ho to bhi
+  sirf recognizer fail hone par.
+- Warm-up request band. Ek sawaal = ek request; retry sirf 404 par
+  ek dusra (sabse sasta lite) model. Search/streaming fallback ki
+  dusri request band. thinkingBudget wali galti yaad rehti hai.
+- Limit khatm (429) par 1 ghanta API bilkul band, saaf Hinglish
+  message, offline kaam chalta hai. Nayi key dalne par band hat-ta hai.
+- Settings me aaj ka API kharch counter (sunna/jawab/search/photo/
+  live/model-list alag-alag).
+- Router sach bolta hai: browser kholna, switch, Zeno care, mic,
+  kami note sab [OFFLINE].
+- PC: core/api_budget.py counter, 429 par ladder wahi rukti hai,
+  quota band me request zero, lite model pehle, live reconnect
+  quota par 1 ghanta chup.
+
+### Test (saboot)
+- TestV18 (49): 21 offline command par API request ZERO gin ke,
+  ek online sawaal = ek request, quota par retry nahi, counter
+  sahi, API sunna default band.
+- test_pc_v812 (14): 429 par sirf ek request, band me zero.
+- Kul 850 pass, 0 fail. APK v8.12/versionCode 25, apksigner PASS.
 
 ## v8.11 Asal Kaan — mic recording + Gemini transcription
 

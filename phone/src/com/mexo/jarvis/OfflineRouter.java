@@ -95,6 +95,23 @@ public final class OfflineRouter {
         if (greetingReply(s) != null) return Route.OFFLINE;
         if (creatorReply(s) != null) return Route.OFFLINE;
 
+        // --- v8.12: ye kaam asal me phone par hi hote the, lekin
+        // router inhe ONLINE kehta tha. Ab sach: API zero. ---
+        // Character switch, Zeno care/mood, mic, kami note
+        if (DualCharacter.parseSwitch(raw, DualCharacter.DEFAULT_FEMALE_NAME) != null
+                || Zeno.detectMood(s) != null
+                || Zeno.jealousReply(s) != null
+                || Zeno.isSorry(s) || Zeno.isGussaTrigger(s)
+                || has(s, "mic mute", "mute karo", "mic band", "mic on",
+                        "mic kholo", "sunna band", "ye kami hai", "kami note karo", "note karo",
+                        "improvements")) {
+            return Route.OFFLINE;
+        }
+        // Live screen: browser saamne kholna/scroll/back — page kholna
+        // offline action hai, Gemini search-jawab alag cheez hai.
+        if (LiveScreen.parse(s).action != LiveScreen.Action.NONE)
+            return Route.OFFLINE;
+
         // --- v6.0 Ultron kaam ---
         // Screen dekh ke samajhna online (vision), screenshot lena offline.
         if (V6Engine.isScreenLook(s)) return Route.ONLINE;

@@ -397,7 +397,7 @@ public class MainActivity extends Activity {
         titleBox.addView(title);
         TextView subtitle = new TextView(this);
         subtitleView = subtitle;
-        subtitle.setText("v8.11 \u00b7 JARVIS + ZENO \u00b7 Created by Mexo");
+        subtitle.setText("v8.12 \u00b7 JARVIS + ZENO \u00b7 Created by Mexo");
         subtitle.setTextColor(MUTED);
         subtitle.setTextSize(10);
         subtitle.setTypeface(Typeface.MONOSPACE);
@@ -902,6 +902,12 @@ public class MainActivity extends Activity {
         for (View v : consoleViews) v.setVisibility(vis);
     }
 
+    /** v8.12: API se sunna default OFF — limit bachti hai. ON ho to bhi
+     *  pehle phone ka recognizer chalega, fail ho tabhi API lagegi. */
+    private boolean apiEarOn() {
+        return prefs().getBoolean("api_ear_on", false);
+    }
+
     private boolean noiseReduceOn() {
         return prefs().getBoolean("noise_reduce",
                 V89Engine.noiseReduceDefault());
@@ -1023,7 +1029,7 @@ public class MainActivity extends Activity {
         footerView.setText("ENGINE " + engine + "  ·  MIC "
                 + (liveVoice != null && liveVoice.isRunning() ? "LIVE"
                 : listening ? "ACTIVE" : "READY")
-                + "  ·  JARVIS v8.11 · Created by Mexo");
+                + "  ·  JARVIS v8.12 · Created by Mexo");
     }
 
     private String networkLabel() {
@@ -1194,8 +1200,8 @@ public class MainActivity extends Activity {
             if (titleView != null) titleView.setText(female
                     ? femaleName().toUpperCase(Locale.ROOT) : "JARVIS");
             if (subtitleView != null) subtitleView.setText(female
-                    ? "v8.11 \u00b7 FEMALE CHARACTER \u00b7 Created by Mexo"
-                    : "v8.11 \u00b7 JARVIS CHARACTER \u00b7 Created by Mexo");
+                    ? "v8.12 \u00b7 FEMALE CHARACTER \u00b7 Created by Mexo"
+                    : "v8.12 \u00b7 JARVIS CHARACTER \u00b7 Created by Mexo");
             if (taglineView != null) taglineView.setText(female
                     ? "\u201CMain hamesha aapke saath hu, Mexo.\u201D"
                     : "\u201CThere are no strings on me.\u201D");
@@ -1486,6 +1492,24 @@ public class MainActivity extends Activity {
         searchBox.setText("Latest sawaal par Google Search se jawab");
         searchBox.setChecked(googleSearchOn());
         box.addView(searchBox);
+
+        // v8.12 API kharch: counter + API se sunna default OFF
+        TextView apiBudgetView = new TextView(this);
+        apiBudgetView.setText("\nAPI kharch\n" + GeminiClient.apiSummary(this)
+                + (GeminiClient.quotaBlocked(this)
+                        ? "\nLimit khatm hai — abhi API band hai, offline "
+                                + "kaam chalega. Nayi key dalne par band hat jayega."
+                        : "")
+                + "\nSunna, offline kaam aur app khulna bina API hota hai. "
+                + "API sirf asal online sawaal par lagti hai.");
+        apiBudgetView.setTextSize(13);
+        apiBudgetView.setPadding(0, dp(8), 0, dp(4));
+        box.addView(apiBudgetView);
+        CheckBox apiEarBox = new CheckBox(this);
+        apiEarBox.setText("API se sunna (limit khayega) — sirf phone ka "
+                + "recognizer fail ho tab. OFF rakho to limit bachegi");
+        apiEarBox.setChecked(apiEarOn());
+        box.addView(apiEarBox);
 
         // v8.10: bahar ka shor kam + saaf screen + kami note + wake sachchai
         CheckBox noiseBox = new CheckBox(this);
@@ -1811,7 +1835,7 @@ public class MainActivity extends Activity {
         box.addView(tgChannel);
 
         TextView charLabel = new TextView(this);
-        charLabel.setText("\nCharacter (v8.11)\nApp khulte hi female character pehle aati hai. "
+        charLabel.setText("\nCharacter (v8.12)\nApp khulte hi female character pehle aati hai. "
                 + "Switch button ya voice se badlo: \"Jarvis ko bulao\" / \"Zeno ko bulao\". "
                 + "Dono ki memory alag hai.");
         charLabel.setTextSize(13);
@@ -1827,7 +1851,7 @@ public class MainActivity extends Activity {
                 isFemaleCharacter() ? DualCharacter.MALE : DualCharacter.FEMALE, true));
         box.addView(charSwitchBtn);
         TextView aboutNote = new TextView(this);
-        aboutNote.setText("\nAbout\nJarvis + Zeno v8.11 (JARVIS system) — Created by Mexo.\n"
+        aboutNote.setText("\nAbout\nJarvis + Zeno v8.12 (JARVIS system) — Created by Mexo.\n"
                 + "Mujhe Mexo ne banaya hai, Sir. Main Mexo ka personal JARVIS hu.");
         aboutNote.setTextSize(13);
         aboutNote.setPadding(0, dp(10), 0, dp(4));
@@ -1852,6 +1876,7 @@ public class MainActivity extends Activity {
                     getSharedPreferences("jarvis_prefs", MODE_PRIVATE).edit()
                             .putBoolean("auto_memory", memoryBox.isChecked())
                             .putBoolean("google_search_answer", searchBox.isChecked())
+                            .putBoolean("api_ear_on", apiEarBox.isChecked())
                             .putBoolean("noise_reduce", noiseBox.isChecked())
                             .putBoolean("clean_screen", cleanBox.isChecked())
                             .putBoolean("briefing_on_open", briefingBox.isChecked())
@@ -1891,6 +1916,7 @@ public class MainActivity extends Activity {
                         return;
                     }
                     store.saveApiKey(key);
+                    GeminiClient.clearQuota(this);
                     GeminiClient.warmUp(key);
                     setHudState(HudRingView.State.IDLE);
                     reply("Key save ho gayi, Sir. Ab koi bhi sawaal poochho.");
@@ -2495,21 +2521,34 @@ public class MainActivity extends Activity {
             statusView.setText("Mic permission maang raha hoon...");
             return;
         }
-        // v8.11 ASAL FIX: key ho to phone ke SpeechRecognizer par nirbhar
-        // hi mat raho (Vivo par wo chup fail hota tha — "phir boliye" loop).
-        // Mic se asal audio record karke Gemini se Hinglish transcript lo.
-        if (VoiceEar.useGeminiEar(store != null && store.hasApiKey())) {
-            startEarListening(testMode);
+        // v8.12 LIMIT BACHANA: pehle phone ka apna recognizer (API
+        // zero). v8.11 me har baat pehle Gemini transcription par
+        // jaati thi — ek baat = 2 request, free limit aise khatm hui.
+        // API wala kaan sirf tab: setting ON ho AUR recognizer fail
+        // ho chuka ho (neeche handleMicError se), ya mic test me
+        // setting ON ho.
+        boolean hasKey = store != null && store.hasApiKey();
+        if (testMode && ApiBudget.useApiEarForTest(apiEarOn(), hasKey,
+                GeminiClient.quotaBlocked(this))) {
+            startEarListening(true);
             return;
         }
         boolean onDeviceAvailable = Build.VERSION.SDK_INT >= 31
                 && SpeechRecognizer.isOnDeviceRecognitionAvailable(this);
         if (!onDeviceAvailable && !SpeechRecognizer.isRecognitionAvailable(this)) {
-            // Google wala popup kabhi nahi khulega — app ke andar hi batao.
+            // Recognizer hai hi nahi: setting ON ho to API wala kaan,
+            // warna saaf batao. Google popup kabhi nahi khulega.
+            if (ApiBudget.useApiEar(apiEarOn(), hasKey,
+                    GeminiClient.quotaBlocked(this), true)) {
+                startEarListening(testMode);
+                return;
+            }
             conversationMode = false;
             routeTag = "[OFFLINE]";
             reply("Is phone me app ke andar sunne wala recognizer nahi mila, Sir. "
-                    + "Neeche type karke command do, offline kaam bina API chalega.");
+                    + "Settings me \"API se sunna\" ON karo to Gemini se "
+                    + "sununga (limit lagegi), ya neeche type karke command "
+                    + "do — offline kaam bina API chalega.");
             return;
         }
         micTriedOnDevice = false;
@@ -2920,6 +2959,18 @@ public class MainActivity extends Activity {
             uiHandler.postDelayed(() -> {
                 if (!isFinishing()) beginRecognize();
             }, 700);
+            return;
+        }
+        // v8.12: recognizer asal me fail ho gaya. Setting ON ho to
+        // EK baar API wale kaan se suno (limit lagegi, isliye default
+        // OFF hai). Permission galti par API bhi nahi chalegi.
+        if (!MicSupport.isPermissionError(error)
+                && ApiBudget.useApiEar(apiEarOn(),
+                        store != null && store.hasApiKey(),
+                        GeminiClient.quotaBlocked(this), true)) {
+            boolean test = micTestMode;
+            statusView.setText("Phone ka recognizer fail — API se sun raha hoon 🎤");
+            startEarListening(test);
             return;
         }
         boolean test = micTestMode;
@@ -5216,6 +5267,10 @@ public class MainActivity extends Activity {
             reply("Live voice ke liye Settings me Gemini API key chahiye, Sir.");
             return;
         }
+        if (GeminiClient.quotaBlocked(this)) {
+            reply(ApiBudget.QUOTA_MESSAGE);
+            return;
+        }
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
                 != PackageManager.PERMISSION_GRANTED) {
             pendingLiveStart = true;
@@ -5322,6 +5377,9 @@ public class MainActivity extends Activity {
         liveButton.setText("■ LIVE ON");
         setHudState(HudRingView.State.LISTENING);
         liveVoice.setNoiseReduce(noiseReduceOn());
+        // Live voice khud kabhi shuru nahi hota — sirf Mexo dabaye tab,
+        // aur ek session = counter me ek.
+        GeminiClient.countRequest(this, ApiBudget.LIVE);
         liveVoice.start(store.getApiKey(), voice, system, liveTools(),
                 prefs().getString("live_model", null));
     }
